@@ -13,9 +13,9 @@ import {
   formatBytes,
   HF_TOKEN_URL,
   LLM_PROVIDERS,
-  NEMO_SPEECH_DEVICES,
   PYANNOTE_MODEL_URL,
   type HfCheckResult,
+  type GpuDevicesResponse,
   type LlmCheckResult,
   type NemoSpeechCandidate,
   type NemoSpeechDetectResponse,
@@ -212,6 +212,18 @@ const EMPTY_PROVIDER_KEYS: Record<ProviderKeyField, string> = {
   speechmatics_api_key: '',
 }
 
+const GPU_KIND_LABELS: Record<string, string> = {
+  discrete: 'дискретная',
+  integrated: 'встроенная',
+  virtual: 'виртуальная',
+  cpu: 'программная (CPU)',
+  other: 'GPU',
+}
+
+function gpuKindLabel(kind: string): string {
+  return GPU_KIND_LABELS[kind] ?? kind
+}
+
 function SettingsPanel({ onSaved }: Props) {
   const [settings, setSettings] = useState<WebSettings | null>(null)
   const [numericDraft, setNumericDraft] = useState<Record<NumericKey, string> | null>(null)
@@ -232,6 +244,7 @@ function SettingsPanel({ onSaved }: Props) {
   const [providerKeysTouched, setProviderKeysTouched] = useState<
     Partial<Record<ProviderKeyField, boolean>>
   >({})
+  const [gpuDevices, setGpuDevices] = useState<GpuDevicesResponse | null>(null)
   const [nemoDetect, setNemoDetect] = useState<NemoSpeechDetectResponse | null>(null)
   const [nemoDetecting, setNemoDetecting] = useState(false)
   const [nemoModel, setNemoModel] = useState<NemoSpeechModelStatus | null>(null)
@@ -244,6 +257,14 @@ function SettingsPanel({ onSaved }: Props) {
       setNemoModel(await api<NemoSpeechModelStatus>('/api/diarization/nemo-speech/model'))
     } catch {
       // Статус модели не критичен для остальных настроек — молча пропускаем.
+    }
+  }, [])
+
+  const refreshGpuDevices = useCallback(async () => {
+    try {
+      setGpuDevices(await api<GpuDevicesResponse>('/api/gpu-devices'))
+    } catch {
+      // Детект устройств не критичен: остаются auto/cpu и текущее значение.
     }
   }, [])
 
@@ -273,21 +294,11 @@ function SettingsPanel({ onSaved }: Props) {
     void refresh()
   }, [refresh])
 
-  // Автопоиск устройств nemo-speech, чтобы подсказать vulkan:N в поле
-  // NEMO_SPEECH_DEVICE (0 — встроенная карта, 1 — дискретная и т.п.).
+  // Автопоиск GPU для человекочитаемых выпадающих списков whisper.cpp и
+  // nemo-speech (вместо ручного ввода -dev N / vulkan:N).
   useEffect(() => {
-    let cancelled = false
-    api<NemoSpeechDetectResponse>('/api/diarization/nemo-speech/detect')
-      .then((result) => {
-        if (!cancelled) setNemoDetect(result)
-      })
-      .catch(() => {
-        // Бинарник ещё не настроен — подсказки не будет, поле работает вручную.
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    void refreshGpuDevices()
+  }, [refreshGpuDevices])
 
   // Статус nemo-speech обновляем при открытии и подписываемся на SSE загрузки.
   // Соединение создаётся/закрывается вместе с панелью; при завершении
@@ -498,6 +509,7 @@ function SettingsPanel({ onSaved }: Props) {
       onSaved?.(saved)
       // Путь к бинарнику мог измениться — обновляем доступность nemo-speech.
       void refreshNemoModel()
+      void refreshGpuDevices()
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -537,6 +549,7 @@ function SettingsPanel({ onSaved }: Props) {
       setStatus('Профиль применён')
       onSaved?.(saved)
       void refreshNemoModel()
+      void refreshGpuDevices()
     } catch (cause) {
       setError(errorMessage(cause))
     } finally {
@@ -559,6 +572,7 @@ function SettingsPanel({ onSaved }: Props) {
     setProviderKeysTouched({})
     onSaved?.(saved)
     void refreshNemoModel()
+    void refreshGpuDevices()
   }
 
   const checkLlm = async () => {
@@ -650,18 +664,30 @@ function SettingsPanel({ onSaved }: Props) {
 
   const nemoAvailable = nemoModel?.binary.available ?? false
   const nemoDownloadState = nemoDownload ?? nemoModel?.download ?? null
-  const nemoDeviceOptions = [
-    ...NEMO_SPEECH_DEVICES,
-    ...Array.from(
-      new Set(
-        (nemoDetect?.candidates ?? [])
-          .flatMap((candidate) => candidate.devices)
-          .map((line) => line.match(/^\s*\[(\d+)\]/)?.[1])
-          .filter((index): index is string => index != null)
-          .map((index) => `vulkan:${index}`),
-      ),
-    ),
-  ]
+  const whisperGpuOptions = (() => {
+    const detected = (gpuDevices?.whisper_cpp.devices ?? []).filter(
+      (device) => device.kind !== 'cpu',
+    )
+    const options = detected.length > 0
+      ? detected
+      : [{ index: settings?.whisper_cpp_device ?? 0, name: 'устройство по умолчанию', kind: 'other' }]
+    if (settings && !options.some((device) => device.index === settings.whisper_cpp_device)) {
+      options.push({
+        index: settings.whisper_cpp_device,
+        name: 'текущее значение',
+        kind: 'other',
+      })
+    }
+    return options
+  })()
+  const nemoGpuOptions = (() => {
+    const options = [...(gpuDevices?.nemo_speech.devices ?? [])]
+    const current = settings?.nemo_speech_device ?? 'auto'
+    if (current && !['auto', 'cpu', 'vulkan', 'cuda'].includes(current) && !options.some((d) => d.value === current)) {
+      options.push({ index: -1, name: current, kind: 'other', value: current })
+    }
+    return options
+  })()
 
   if (loading || !settings) {
     return (
@@ -870,22 +896,21 @@ function SettingsPanel({ onSaved }: Props) {
           <Field
             label="GPU whisper.cpp (WHISPER_CPP_DEVICE)"
             htmlFor="settings-whisper-device"
-            hint="ID устройства для whisper-cli -dev N: 0 — по умолчанию (часто встроенная в CPU видеокарта), 1 — вторая карта (например, дискретная RX 590). Порядок устройств см. в выводе doctor/Vulkan."
+            hint="Выберите видеокарту для распознавания (whisper-cli -dev N). По умолчанию whisper.cpp берёт устройство 0 — на машинах с iGPU это встроенная в процессор карта; дискретная обычно помечена «рекомендуется»."
           >
-            <Input
+            <Select
               id="settings-whisper-device"
-              inputMode="numeric"
               value={String(settings.whisper_cpp_device)}
               onChange={(event) =>
-                update({
-                  whisper_cpp_device: Math.max(
-                    0,
-                    Math.trunc(parseNumber(event.target.value, settings.whisper_cpp_device)),
-                  ),
-                })
-              }
-              placeholder="0"
-            />
+                update({ whisper_cpp_device: Math.max(0, Math.trunc(Number(event.target.value))) })}
+            >
+              {whisperGpuOptions.map((device) => (
+                <option key={device.index} value={String(device.index)}>
+                  {device.index} — {device.name} ({gpuKindLabel(device.kind)})
+                  {gpuDevices?.whisper_cpp.recommended === device.index ? ' · рекомендуется' : ''}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Field
             label="Изоляция движков (ENGINE_ISOLATION)"
@@ -1610,36 +1635,24 @@ function SettingsPanel({ onSaved }: Props) {
               <Field
                 label="Устройство (NEMO_SPEECH_DEVICE)"
                 htmlFor="settings-nemo-device"
-                hint="Конкретная карта — vulkan:N или cuda:N (например, vulkan:1); список GPU — по кнопке «Найти»."
+                hint="auto/vulkan без индекса выбирают устройство 0 (часто встроенная карта). Для расчёта на дискретной карте выберите «рекомендуется» (vulkan:1)."
               >
-                <Input
+                <Select
                   id="settings-nemo-device"
-                  list="settings-nemo-device-options"
                   value={settings.nemo_speech_device}
                   onChange={(event) => update({ nemo_speech_device: event.target.value })}
-                  placeholder="auto | vulkan | vulkan:1 | cpu"
-                />
-                <datalist id="settings-nemo-device-options">
-                  {nemoDeviceOptions.map((device) => (
-                    <option key={device} value={device} />
+                >
+                  <option value="auto">auto — по умолчанию (обычно устройство 0)</option>
+                  <option value="cpu">cpu — только процессор</option>
+                  {nemoGpuOptions.map((device) => (
+                    <option key={device.value ?? device.index} value={device.value ?? `vulkan:${device.index}`}>
+                      {device.value ?? `vulkan:${device.index}`} — {device.name} ({gpuKindLabel(device.kind)}
+                      {device.memory_gib != null ? `, ${device.memory_gib} ГБ` : ''})
+                      {gpuDevices?.nemo_speech.recommended === device.value ? ' · рекомендуется' : ''}
+                    </option>
                   ))}
-                </datalist>
+                </Select>
               </Field>
-              {(nemoDetect?.candidates ?? []).some((candidate) => candidate.devices.length > 0) && (
-                <div className="rounded-md bg-surface-2 p-2 text-xs text-muted">
-                  <p className="mb-1 font-medium text-text">Устройства nemo-speech (nemo-speech doctor):</p>
-                  <ul className="space-y-0.5 font-mono">
-                    {Array.from(
-                      new Set(
-                        (nemoDetect?.candidates ?? []).flatMap((candidate) => candidate.devices),
-                      ),
-                    ).map((line) => (
-                      <li key={line}>{line.trim()}</li>
-                    ))}
-                  </ul>
-                  <p className="mt-1">Для дискретной карты укажите vulkan:N (например, vulkan:1).</p>
-                </div>
-              )}
             </div>
             <div className="space-y-2 rounded-md border border-border p-2">
               <div className="flex flex-wrap items-center gap-2">

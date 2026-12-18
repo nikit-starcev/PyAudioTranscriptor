@@ -1551,3 +1551,25 @@ export async function fetchSlides(jobId: string): Promise<SlidesResponse | null>
 export async function extractSlides(jobId: string): Promise<SlidesResponse> {
   return api<SlidesResponse>(`/api/jobs/${encodeURIComponent(jobId)}/slides`, { method: 'POST' })
 }
+
+/** Устройство GPU для выбора в настройках (whisper.cpp / nemo-speech). */
+export type GpuDevice = {
+  index: number
+  name: string
+  /** discrete | integrated | virtual | cpu | other */
+  kind: string
+  /** Для nemo-speech: значение для NEMO_SPEECH_DEVICE (vulkan:N/cuda:N). */
+  value?: string
+  memory_gib?: number | null
+}
+
+export type GpuDevicesResponse = {
+  whisper_cpp: {
+    devices: GpuDevice[]
+    recommended: number | null
+  }
+  nemo_speech: {
+    devices: GpuDevice[]
+    recommended: string | null
+  }
+}

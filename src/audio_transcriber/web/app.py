@@ -190,6 +190,7 @@ from audio_transcriber.web.estimates import (
 )
 from audio_transcriber.web.events import DEFAULT_HISTORY_LIMIT, JobEventBus
 from audio_transcriber.web.glossary_api import register_glossary_routes
+from audio_transcriber.web.gpu_devices import detect_gpu_devices
 from audio_transcriber.web.models import (
     KIND_WHISPER,
     MODEL_CATALOG,
@@ -1570,6 +1571,19 @@ def register_api(
     @router.get("/config")
     def get_config() -> dict[str, object]:
         return public_config(input_dir=paths.input_dir, output_dir=paths.results_dir).as_dict()
+
+    @router.get("/gpu-devices")
+    def gpu_devices() -> dict[str, object]:
+        """Списки GPU для человекочитаемого выбора в настройках.
+
+        ``whisper_cpp`` — устройства Vulkan в порядке нумерации ``-dev N``;
+        ``nemo_speech`` — устройства из ``nemo-speech doctor`` (``vulkan:N``);
+        в каждом блоке есть ``recommended`` (дискретная карта, если найдена).
+        """
+        env = dict(env_defaults())
+        overrides = settings_store.load().env_overrides()
+        env.update({key: value for key, value in overrides.items() if value})
+        return detect_gpu_devices(env)
 
     @router.get("/asr/device")
     def asr_device() -> dict[str, object]:
