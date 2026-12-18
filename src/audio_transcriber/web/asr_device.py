@@ -89,6 +89,11 @@ def _whisper_cpp_info(env: Mapping[str, str]) -> AsrDeviceInfo:
     binary = str(env.get("WHISPER_CPP_BINARY", "")).strip() or doctor.DEFAULT_WHISPER_BINARY
     lib_path = str(env.get("WHISPER_CPP_LIB_PATH", "")).strip() or None
     backend = AsrBackend.WHISPER_CPP.value
+    raw_device = str(env.get("WHISPER_CPP_DEVICE", "")).strip()
+    try:
+        device_index = max(0, int(raw_device)) if raw_device else 0
+    except ValueError:
+        device_index = 0
     if not doctor._binary_available(binary):
         return AsrDeviceInfo(
             backend=backend,
@@ -100,14 +105,17 @@ def _whisper_cpp_info(env: Mapping[str, str]) -> AsrDeviceInfo:
     # 1. Устройства, если билд поддерживает ``--list-devices``.
     devices = doctor._vulkan_devices(binary, lib_path)
     if devices:
-        badge, name = _format_vulkan_device(devices[0])
+        selected = devices[device_index] if device_index < len(devices) else devices[0]
+        badge, name = _format_vulkan_device(selected)
+        if device_index:
+            badge = f"Vulkan{device_index} ({name})" if name else f"Vulkan{device_index}"
         return AsrDeviceInfo(
             backend=backend,
             device="gpu",
             accelerator="vulkan",
             name=name,
             label=f"whisper.cpp · GPU {badge}",
-            details=list(devices[:3]),
+            details=list(devices[:5]),
         )
 
     # 2. Собран ли Vulkan вообще (libggml-vulkan рядом или GPU-флаги в --help).
@@ -118,13 +126,19 @@ def _whisper_cpp_info(env: Mapping[str, str]) -> AsrDeviceInfo:
         # 3. whisper-device не перечислил — пробуем vulkaninfo.
         info_devices = doctor._vulkaninfo_devices()
         if info_devices:
+            selected = (
+                info_devices[device_index]
+                if device_index < len(info_devices)
+                else info_devices[0]
+            )
+            suffix = f"{device_index} " if device_index else ""
             return AsrDeviceInfo(
                 backend=backend,
                 device="gpu",
                 accelerator="vulkan",
-                name=info_devices[0],
-                label=f"whisper.cpp · GPU Vulkan ({info_devices[0]})",
-                details=list(info_devices[:3]),
+                name=selected,
+                label=f"whisper.cpp · GPU Vulkan{suffix}({selected})",
+                details=list(info_devices[:5]),
             )
         return AsrDeviceInfo(
             backend=backend,

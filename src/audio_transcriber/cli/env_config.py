@@ -186,6 +186,8 @@ def collect_env_kwargs(
         put("whisper_cpp_lib_path", val("WHISPER_CPP_LIB_PATH"))
     if has("WHISPER_CPP_THREADS"):
         put("whisper_cpp_threads", as_optional_int(val("WHISPER_CPP_THREADS")))
+    if has("WHISPER_CPP_DEVICE"):
+        put("whisper_cpp_device", as_int(val("WHISPER_CPP_DEVICE"), 0))
 
     # --- GigaAM (#46) -------------------------------------------------------
     if has("GIGAAM_MODEL"):

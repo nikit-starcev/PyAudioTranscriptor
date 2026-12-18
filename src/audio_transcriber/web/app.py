@@ -639,6 +639,7 @@ class SettingsUpdate(BaseModel):
     device: str | None = None
     whisper_cpp_model: str | None = None
     whisper_cpp_binary: str | None = None
+    whisper_cpp_device: int | None = None
     llm_model: str | None = None
     llm_binary: str | None = None
     llm_provider: str | None = None

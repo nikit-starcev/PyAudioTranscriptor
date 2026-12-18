@@ -270,6 +270,7 @@ def _build_single_recognizer(
             binary=config.whisper_cpp_binary,
             library_path=config.whisper_cpp_lib_path,
             threads=config.whisper_cpp_threads,
+            gpu_device=config.whisper_cpp_device,
             initial_prompt=config.initial_prompt,
             hotwords=config.hotwords,
             on_progress=on_progress,
@@ -449,6 +450,9 @@ def _asr_cache_params(
             str(config.whisper_cpp_model) if config.whisper_cpp_model else None
         )
         params["whisper_cpp_threads"] = config.whisper_cpp_threads
+        # Выбор GPU (``-dev N``) меняет исполнение и может влиять на результат
+        # (разные бэкенды/драйверы) — входит в ключ кэша ASR.
+        params["whisper_cpp_device"] = config.whisper_cpp_device
         # VAD влияет на сегменты, поэтому смена модели VAD должна сбрасывать
         # кэш ASR (иначе включение VAD не даст эффекта на закэшированном файле).
         vad_model = _whisper_cpp_vad_model()

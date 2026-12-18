@@ -1499,8 +1499,13 @@ AMD-карт без ROCm, а также любых GPU с драйвером Vul
 LLM — на Vulkan/CPU через `llama.cpp`.
 
 - **`--device cuda:N` / `DEVICE=cuda:N`** — выбрать конкретную видеокарту для
-  faster-whisper/pyannote. Для nemo-speech индекс задаётся отдельно:
-  `NEMO_SPEECH_DEVICE=vulkan:N` (список устройств — `nemo-speech doctor`).
+  faster-whisper/pyannote. Для whisper.cpp индекс GPU задаётся отдельно:
+  `WHISPER_CPP_DEVICE=N` (передаётся как `whisper-cli -dev N`; 0 — по
+  умолчанию, часто встроенная в CPU видеокарта, 1 — дискретная). Для
+  nemo-speech — `NEMO_SPEECH_DEVICE=vulkan:N` (список устройств —
+  `nemo-speech doctor`). По умолчанию whisper.cpp и nemo-speech выбирают
+  устройство Vulkan 0; на машине с iGPU+дискретной картой укажите `1`
+  (или `vulkan:1`).
 - **`--asr-backend faster-whisper`** (по умолчанию): PyTorch ускоряет
   вычисления через CUDA, при её отсутствии автоматически используется CPU.
   Устройство задаётся флагом `--device auto|cuda|cpu`.
@@ -1674,6 +1679,7 @@ Hugging Face не считаются критичными. Код возврат
 | `WHISPER_CPP_VAD_MODEL` | Путь к ggml-модели Silero VAD для whisper.cpp (отсечение тишины; необязательно) |
 | `WHISPER_CPP_THREADS` | Число потоков whisper.cpp (пусто — значение бинарника) |
 | `WHISPER_CPP_TIMEOUT` | Таймаут одного вызова `whisper-cli`, сек (по умолчанию `3600`; `0` — отключён) |
+| `WHISPER_CPP_DEVICE` | ID GPU для `whisper-cli -dev N` (по умолчанию `0`; `1` — вторая карта, например дискретная RX 590) |
 | `WHISPER_CPP_CHUNK_SECONDS` | Целевая длина куска (с) при чанкинге длинных записей whisper.cpp; `0` — выключить (по умолчанию `30`) |
 | `WHISPER_CPP_CHUNK_OVERLAP` | Перекрытие соседних кусков (с) при чанкинге whisper.cpp (по умолчанию `2`) |
 | `GIGAAM_MODEL` | Модель GigaAM v3 при `ASR_BACKEND=gigaam` (по умолчанию `gigaam-v3-e2e-rnnt`) |

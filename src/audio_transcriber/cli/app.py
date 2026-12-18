@@ -811,6 +811,16 @@ def transcribe(
         min=1,
         help="Число потоков для whisper.cpp (по умолчанию — значение самого бинарника).",
     ),
+    whisper_cpp_device: int = typer.Option(
+        0,
+        "--whisper-cpp-device",
+        envvar="WHISPER_CPP_DEVICE",
+        min=0,
+        help=(
+            "ID устройства GPU для whisper.cpp (-dev N): 0 — по умолчанию "
+            "(часто встроенная в CPU), 1 — вторая карта (например, дискретная)."
+        ),
+    ),
     gigaam_model: str = typer.Option(
         DEFAULT_GIGAAM_MODEL,
         "--gigaam-model",

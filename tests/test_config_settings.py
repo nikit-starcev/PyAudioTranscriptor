@@ -1296,3 +1296,18 @@ def test_collect_env_kwargs_parses_cuda_device_index(tmp_path: Path) -> None:
     assert kwargs["device"] is Device.CUDA
     assert kwargs["cuda_device_index"] == 1
     assert kwargs["nemo_speech_device"] == "vulkan:2"
+
+
+def test_whisper_cpp_device_validation_and_env(tmp_path: Path) -> None:
+    from audio_transcriber.cli.env_config import collect_env_kwargs
+
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    config = AppConfig(input_file=audio, whisper_cpp_device=1)
+    assert config.whisper_cpp_device == 1
+    with pytest.raises(ConfigurationError):
+        AppConfig(input_file=audio, whisper_cpp_device=-1)
+    kwargs = collect_env_kwargs(
+        {"WHISPER_CPP_DEVICE": "1"}, input_file=audio, output_dir=tmp_path
+    )
+    assert kwargs["whisper_cpp_device"] == 1

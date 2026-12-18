@@ -273,6 +273,22 @@ function SettingsPanel({ onSaved }: Props) {
     void refresh()
   }, [refresh])
 
+  // Автопоиск устройств nemo-speech, чтобы подсказать vulkan:N в поле
+  // NEMO_SPEECH_DEVICE (0 — встроенная карта, 1 — дискретная и т.п.).
+  useEffect(() => {
+    let cancelled = false
+    api<NemoSpeechDetectResponse>('/api/diarization/nemo-speech/detect')
+      .then((result) => {
+        if (!cancelled) setNemoDetect(result)
+      })
+      .catch(() => {
+        // Бинарник ещё не настроен — подсказки не будет, поле работает вручную.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Статус nemo-speech обновляем при открытии и подписываемся на SSE загрузки.
   // Соединение создаётся/закрывается вместе с панелью; при завершении
   // (done/error) перечитываем статус модели.
@@ -382,6 +398,7 @@ function SettingsPanel({ onSaved }: Props) {
         device: settings.device,
         whisper_cpp_model: settings.whisper_cpp_model,
         whisper_cpp_binary: settings.whisper_cpp_binary,
+        whisper_cpp_device: settings.whisper_cpp_device,
         llm_model: settings.llm_model,
         llm_binary: settings.llm_binary,
         llm_provider: settings.llm_provider,
@@ -848,6 +865,26 @@ function SettingsPanel({ onSaved }: Props) {
               value={settings.whisper_cpp_binary}
               onChange={(event) => update({ whisper_cpp_binary: event.target.value })}
               placeholder="whisper-cli"
+            />
+          </Field>
+          <Field
+            label="GPU whisper.cpp (WHISPER_CPP_DEVICE)"
+            htmlFor="settings-whisper-device"
+            hint="ID устройства для whisper-cli -dev N: 0 — по умолчанию (часто встроенная в CPU видеокарта), 1 — вторая карта (например, дискретная RX 590). Порядок устройств см. в выводе doctor/Vulkan."
+          >
+            <Input
+              id="settings-whisper-device"
+              inputMode="numeric"
+              value={String(settings.whisper_cpp_device)}
+              onChange={(event) =>
+                update({
+                  whisper_cpp_device: Math.max(
+                    0,
+                    Math.trunc(parseNumber(event.target.value, settings.whisper_cpp_device)),
+                  ),
+                })
+              }
+              placeholder="0"
             />
           </Field>
           <Field
@@ -1588,6 +1625,21 @@ function SettingsPanel({ onSaved }: Props) {
                   ))}
                 </datalist>
               </Field>
+              {(nemoDetect?.candidates ?? []).some((candidate) => candidate.devices.length > 0) && (
+                <div className="rounded-md bg-surface-2 p-2 text-xs text-muted">
+                  <p className="mb-1 font-medium text-text">Устройства nemo-speech (nemo-speech doctor):</p>
+                  <ul className="space-y-0.5 font-mono">
+                    {Array.from(
+                      new Set(
+                        (nemoDetect?.candidates ?? []).flatMap((candidate) => candidate.devices),
+                      ),
+                    ).map((line) => (
+                      <li key={line}>{line.trim()}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1">Для дискретной карты укажите vulkan:N (например, vulkan:1).</p>
+                </div>
+              )}
             </div>
             <div className="space-y-2 rounded-md border border-border p-2">
               <div className="flex flex-wrap items-center gap-2">

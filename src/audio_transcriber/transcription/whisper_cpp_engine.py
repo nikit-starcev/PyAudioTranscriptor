@@ -876,6 +876,7 @@ class WhisperCppRecognizer:
         binary: str = "whisper-cli",
         library_path: str | None = None,
         threads: int | None = None,
+        gpu_device: int = 0,
         initial_prompt: str | None = None,
         hotwords: str | None = None,
         on_progress: ProgressCallback | None = None,
@@ -890,6 +891,9 @@ class WhisperCppRecognizer:
         self._binary = binary
         self._library_path = library_path
         self._threads = threads
+        #: ID устройства GPU для ``-dev N`` (0 — значение whisper-cli по умолчанию;
+        #: при 0 флаг не передаётся, чтобы не ломать CPU-сборки без GPU-флагов).
+        self._gpu_device = int(gpu_device)
         self._initial_prompt = initial_prompt
         self._hotwords = hotwords
         self._on_progress = on_progress
@@ -1065,6 +1069,8 @@ class WhisperCppRecognizer:
         cmd += self._vad_args()
         if self._threads:
             cmd += ["-t", str(self._threads)]
+        if self._gpu_device > 0:
+            cmd += ["-dev", str(self._gpu_device)]
         prompt = self._build_prompt()
         if prompt:
             cmd += ["--prompt", prompt]

@@ -510,3 +510,21 @@ def test_whisper_stderr_invalid_utf8_does_not_block_process(
     assert captured_kwargs[0].get("text") is True
     assert detected == "ru"
     assert [segment.text for segment in segments] == ["привет", "мир"]
+
+
+def test_gpu_device_flag_passed_only_when_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "model.bin"
+    model.write_bytes(b"fake")
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"")
+    captured: list[list[str]] = []
+    _install_fake_popen(monkeypatch, _json_payload(), captured=captured)
+
+    WhisperCppRecognizer(model).transcribe(audio)
+    WhisperCppRecognizer(model, gpu_device=1).transcribe(audio)
+
+    assert "-dev" not in captured[0]
+    index = captured[1].index("-dev")
+    assert captured[1][index + 1] == "1"

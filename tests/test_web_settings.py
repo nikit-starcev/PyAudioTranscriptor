@@ -1492,3 +1492,13 @@ def test_build_job_config_maps_llm_semantic(
 
     assert config.llm_correct_semantic is True
     assert config.llm_semantic_min_confidence == pytest.approx(0.7)
+
+
+def test_web_settings_whisper_cpp_device_roundtrip() -> None:
+    settings = default_settings({"WHISPER_CPP_DEVICE": "1"})
+    assert settings.whisper_cpp_device == 1
+    validate_settings(settings)
+    assert settings.env_overrides()["WHISPER_CPP_DEVICE"] == "1"
+    settings.whisper_cpp_device = -1
+    with pytest.raises(SettingsError):
+        validate_settings(settings)

@@ -474,6 +474,8 @@ export type WebSettings = {
   device: string
   whisper_cpp_model: string
   whisper_cpp_binary: string
+  /** ID GPU для whisper.cpp (-dev N): 0 — по умолчанию, 1 — вторая карта. */
+  whisper_cpp_device: number
   llm_model: string
   llm_binary: string
   /** Провайдер LLM: llama (локальный) или openai (внешний API). */

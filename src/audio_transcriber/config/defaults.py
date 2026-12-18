@@ -137,6 +137,10 @@ def is_valid_nemo_speech_device(value: str) -> bool:
     """Допустимо ли устройство NeMo-Speech.cpp (включая ``vulkan:N``/``cuda:N``)."""
     return bool(NEMO_SPEECH_DEVICE_PATTERN.fullmatch((value or "").strip().casefold()))
 
+#: ID устройства GPU для whisper.cpp (``-dev N``). 0 — устройство по умолчанию
+#: (часто встроенная в CPU видеокарта), 1 — вторая карта (например, дискретная).
+DEFAULT_WHISPER_CPP_DEVICE = 0
+
 #: Максимум спикеров у модели Sortformer (EEND, фиксированная голова на 4).
 #: ``num_speakers``/``max_speakers`` выше лимита не поддерживаются — движок
 #: предупреждает и продолжается с этим потолком.

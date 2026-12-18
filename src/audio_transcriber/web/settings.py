@@ -50,6 +50,7 @@ from audio_transcriber.config.defaults import (
     DEFAULT_SENTENCE_MERGE_MAX_GAP,
     DEFAULT_SPEECHMATICS_API_BASE_URL,
     DEFAULT_VOICES_DIR,
+    DEFAULT_WHISPER_CPP_DEVICE,
     VALID_DIARIZATION_ENGINES,
     VALID_DIARIZATION_LINKAGES,
     VALID_ENGINE_ISOLATION,
@@ -170,6 +171,8 @@ class WebSettings:
     #: Каталог библиотек whisper.cpp (Linux — ``LD_LIBRARY_PATH``). Заполняется
     #: кнопкой автоустановки бинарника (#98) или вручную.
     whisper_cpp_lib_path: str = ""
+    #: ID GPU для whisper.cpp (-dev N): 0 — по умолчанию, 1 — вторая карта.
+    whisper_cpp_device: int = DEFAULT_WHISPER_CPP_DEVICE
     llm_model: str = ""
     llm_binary: str = "llama-server"
     #: Каталог библиотек llama.cpp (нужен для ``llama-server``).
@@ -267,6 +270,7 @@ class WebSettings:
             "WHISPER_CPP_MODEL": self.whisper_cpp_model,
             "WHISPER_CPP_BINARY": self.whisper_cpp_binary,
             "WHISPER_CPP_LIB_PATH": self.whisper_cpp_lib_path,
+            "WHISPER_CPP_DEVICE": str(self.whisper_cpp_device),
             "LLM_MODEL": self.llm_model,
             "LLM_BINARY": self.llm_binary,
             "LLM_LIB_PATH": self.llm_lib_path,
@@ -362,6 +366,9 @@ def default_settings(defaults: Mapping[str, str] | None = None) -> WebSettings:
         whisper_cpp_model=source.get("WHISPER_CPP_MODEL", "").strip(),
         whisper_cpp_binary=source.get("WHISPER_CPP_BINARY", "").strip() or "whisper-cli",
         whisper_cpp_lib_path=source.get("WHISPER_CPP_LIB_PATH", "").strip(),
+        whisper_cpp_device=_as_int(
+            source.get("WHISPER_CPP_DEVICE"), DEFAULT_WHISPER_CPP_DEVICE
+        ),
         llm_model=source.get("LLM_MODEL", "").strip(),
         llm_binary=source.get("LLM_BINARY", "").strip() or "llama-server",
         llm_lib_path=source.get("LLM_LIB_PATH", "").strip(),
@@ -535,6 +542,7 @@ def settings_from_mapping(
         whisper_cpp_model=pick_str("whisper_cpp_model", current.whisper_cpp_model),
         whisper_cpp_binary=pick_nonempty("whisper_cpp_binary", current.whisper_cpp_binary),
         whisper_cpp_lib_path=pick_str("whisper_cpp_lib_path", current.whisper_cpp_lib_path),
+        whisper_cpp_device=pick_int("whisper_cpp_device", current.whisper_cpp_device),
         llm_model=pick_str("llm_model", current.llm_model),
         llm_binary=pick_nonempty("llm_binary", current.llm_binary),
         llm_lib_path=pick_str("llm_lib_path", current.llm_lib_path),
@@ -720,6 +728,9 @@ def validate_settings(settings: WebSettings) -> None:
             f"Неизвестное устройство: {settings.device!r} "
             f"(допустимо: {', '.join(VALID_DEVICES)}, cuda:N)"
         ) from exc
+
+    if settings.whisper_cpp_device < 0:
+        raise SettingsError("WHISPER_CPP_DEVICE должно быть целым числом >= 0")
 
     settings.engine_isolation = (
         settings.engine_isolation.strip().casefold() or DEFAULT_ENGINE_ISOLATION

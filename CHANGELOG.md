@@ -9,6 +9,11 @@
 
 ### Added
 
+- **Выбор GPU для whisper.cpp (`WHISPER_CPP_DEVICE`)**: параметр/поле настроек
+  передаёт `whisper-cli -dev N` (0 — по умолчанию, 1 — вторая карта, например
+  дискретная RX 590 вместо встроенной в CPU); входит в ключ кэша ASR; UI
+  подсказывает устройства nemo-speech автоматически. Уточнение к #152.
+
 - **Выбор конкретной видеокарты для диаризации (#152)**: `NEMO_SPEECH_DEVICE`
   принимает `vulkan:N`/`cuda:N` (и `metal`), веб-UI — поле с подсказками из
   `nemo-speech doctor`; `DEVICE=cuda:N` передаётся в pyannote/enrollment и

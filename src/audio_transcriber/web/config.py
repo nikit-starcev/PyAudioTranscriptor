@@ -354,6 +354,7 @@ def build_job_config(
         whisper_cpp_model=Path(wcp_model_raw) if wcp_model_raw else None,
         whisper_cpp_binary=defaults.get("WHISPER_CPP_BINARY", "").strip() or "whisper-cli",
         whisper_cpp_lib_path=defaults.get("WHISPER_CPP_LIB_PATH") or None,
+        whisper_cpp_device=_as_int(defaults.get("WHISPER_CPP_DEVICE"), 0),
         whisper_cpp_threads=(
             int(defaults["WHISPER_CPP_THREADS"])
             if defaults.get("WHISPER_CPP_THREADS", "").strip().isdigit()

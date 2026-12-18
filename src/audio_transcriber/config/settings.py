@@ -69,6 +69,7 @@ from audio_transcriber.config.defaults import (
     DEFAULT_SENTENCE_MERGE_MAX_GAP,
     DEFAULT_SPEECHMATICS_API_BASE_URL,
     DEFAULT_VOICES_DIR,
+    DEFAULT_WHISPER_CPP_DEVICE,
     NEMO_SPEECH_MAX_SPEAKERS,
     VALID_DIARIZATION_ENGINES,
     VALID_DIARIZATION_LINKAGES,
@@ -281,6 +282,8 @@ class AppConfig:
     whisper_cpp_model: Path | None = None
     whisper_cpp_lib_path: str | None = None
     whisper_cpp_threads: int | None = None
+    #: ID GPU для whisper.cpp (``-dev N``): 0 — по умолчанию, 1 — вторая карта.
+    whisper_cpp_device: int = DEFAULT_WHISPER_CPP_DEVICE
     # --- GigaAM v3 (RU) через onnx-asr (#46) ---
     # Имя модели onnx-asr (``gigaam-v3-e2e-rnnt`` и т.п.), локальный каталог
     # модели (``None`` — загрузка с Hugging Face) и квантизация (``int8``/...).
@@ -579,6 +582,12 @@ class AppConfig:
                 "Для бэкенда whisper-cpp необходимо указать путь к ggml-модели "
                 "(--whisper-cpp-model)"
             )
+        if (
+            isinstance(self.whisper_cpp_device, bool)
+            or not isinstance(self.whisper_cpp_device, int)
+            or self.whisper_cpp_device < 0
+        ):
+            raise ConfigurationError("WHISPER_CPP_DEVICE должно быть целым числом >= 0")
 
         self._validate_gigaam()
         self._validate_hybrid()
