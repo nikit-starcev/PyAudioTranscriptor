@@ -6,6 +6,16 @@
 
 ## Сделано (недавнее)
 
+- ✅ **Выбор конкретной видеокарты для диаризации (#152)**: `NEMO_SPEECH_DEVICE` понимает
+  `vulkan:N`/`cuda:N` (и `metal`), веб-UI — поле с подсказками из `nemo-speech doctor`;
+  `DEVICE=cuda:N` передаётся в pyannote/enrollment и faster-whisper (в т.ч. subprocess-изоляцию).
+
+- ✅ **Внешние облачные API ASR/диаризации (#151)**: адаптеры OpenAI Audio Transcriptions
+  (`openai-api`, чанкинг >25 МБ), Deepgram, AssemblyAI, Speechmatics для ASR и Deepgram/
+  AssemblyAI/Speechmatics для диаризации; ключи в `secrets.json`/`config.env` (маскируются),
+  предупреждение о приватности + подтверждение в веб-UI; HTTP-клиент с ретраями/таймаутами,
+  нормализация таймкодов и говорящих; тесты на моках HTTP.
+
 - ✅ **Инфраструктура обратной связи** (#149): Issue Forms (баг/идея) + `config.yml`, `SECURITY.md`,
   `CONTRIBUTING.md`, PR-шаблон; в веб-UI — карточка «Помощь и обратная связь» с **предзаполненным**
   issue (версия/ОС/ASR/диаризация, без авто-отправки).
@@ -736,25 +746,6 @@
   Как: `onnxruntime-webgpu` (Linux) / `onnxruntime-directml` (Windows), флаг `ASR_ONNX_PROVIDER=auto|cpu|webgpu|dml`,
   патч провайдеров в RapidOCR; ROCm/Vulkan EP — нет (gfx803 не поддержан, Vulkan EP не существует).
   Сложность: низкая/средняя; связано с #46, #63, #121. Ресёрч — локальный отчёт (не в репо).
-
-- **Внешние API: транскрибация и диаризация (опционально).** (#151)
-  Суть: помимо локальных движков — облачные ASR/диаризация API (OpenAI Whisper / `gpt-4o-transcribe`,
-  Deepgram, AssemblyAI, Speechmatics, Yandex SpeechKit); локальный режим остаётся дефолтом.
-  Зачем: слабое железо/длинные записи, сравнение качества с локальными, тонкие клиенты, вендорские аккаунты.
-  Как: адаптеры `SpeechRecognizer`/`SpeakerDiarizer` (каркас есть) → `ASR_ENGINE=openai-api|deepgram|…`,
-  ключи — в секретах, моки HTTP в тестах; UI — предупреждение «данные уходят в облако» + opt-in.
-  Риски: приватность, стоимость, лимиты. Сложность: средняя; связано с #46, #63, #55.
-
-- **Выбор конкретной видеокарты для диаризации (несколько GPU).** (#152)
-  Суть: на машине с несколькими GPU нельзя указать, на какой карте считать диаризацию:
-  `NEMO_SPEECH_DEVICE`/UI допускают только `auto`/`vulkan`/`cpu`, хотя `nemo-speech` поддерживает
-  `vulkan:N`/`cuda:N`; `pyannote` при `DEVICE=cuda` всегда идёт на GPU 0.
-  Зачем: направить диаризацию на дискретную/свободную карту (например, RX 590 вместо встроенной
-  Radeon), а не на device 0 по умолчанию.
-  Как: расширить `VALID_NEMO_SPEECH_DEVICES` и валидацию до `auto|cpu|vulkan[:N]|cuda[:N]` (передаётся
-  в `nemo-speech diarize --device`); в UI — список устройств из `nemo-speech doctor`
-  (`NemoSpeechProbe.devices`) + ручной ввод; для pyannote — `cuda:N`/`CUDA_VISIBLE_DEVICES`. Ключ кэша
-  `nemo_speech_device` уже учитывает. Сложность: низкая/средняя; связано с #63, #150.
 
 ## Корпоративная версия (многопользовательский режим)
 

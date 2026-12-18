@@ -884,7 +884,19 @@ def test_unknown_diarization_engine_raises(audio_file: Path) -> None:
 
 def test_unknown_nemo_speech_device_raises(audio_file: Path) -> None:
     with pytest.raises(ConfigurationError):
-        AppConfig(input_file=audio_file, nemo_speech_device="cuda")
+        AppConfig(input_file=audio_file, nemo_speech_device="opencl")
+
+
+def test_nemo_speech_device_accepts_gpu_index(audio_file: Path) -> None:
+    for value in ("vulkan:0", "VULKAN:1", "cuda:2", "cuda", "metal"):
+        config = AppConfig(input_file=audio_file, nemo_speech_device=value)
+        assert config.nemo_speech_device == value.casefold()
+
+
+@pytest.mark.parametrize("value", ["vulkan:", "vulkan:-1", "cuda:abc", "gpu:0"])
+def test_nemo_speech_device_rejects_bad_index(audio_file: Path, value: str) -> None:
+    with pytest.raises(ConfigurationError):
+        AppConfig(input_file=audio_file, nemo_speech_device=value)
 
 
 def test_nemo_speech_binary_must_be_nonempty(audio_file: Path) -> None:
@@ -1258,3 +1270,29 @@ def test_collect_env_kwargs_ignores_invalid_engine_isolation(tmp_path: Path) -> 
     )
 
     assert "engine_isolation" not in kwargs
+
+
+def test_cuda_device_index_only_with_cuda(audio_file: Path) -> None:
+    config = AppConfig(
+        input_file=audio_file, device=Device.CUDA, cuda_device_index=1
+    )
+    assert config.cuda_device_index == 1
+    with pytest.raises(ConfigurationError):
+        AppConfig(input_file=audio_file, device=Device.CPU, cuda_device_index=1)
+    with pytest.raises(ConfigurationError):
+        AppConfig(input_file=audio_file, device=Device.CUDA, cuda_device_index=-1)
+
+
+def test_collect_env_kwargs_parses_cuda_device_index(tmp_path: Path) -> None:
+    from audio_transcriber.cli.env_config import collect_env_kwargs
+
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"x")
+    kwargs = collect_env_kwargs(
+        {"DEVICE": "cuda:1", "NEMO_SPEECH_DEVICE": "vulkan:2"},
+        input_file=audio,
+        output_dir=tmp_path,
+    )
+    assert kwargs["device"] is Device.CUDA
+    assert kwargs["cuda_device_index"] == 1
+    assert kwargs["nemo_speech_device"] == "vulkan:2"

@@ -118,10 +118,12 @@ class PyannoteEmbeddingEngine:
         local_model_path: Path | str | None = None,
         pipeline_name: str = "pyannote/speaker-diarization-community-1",
         device: Device = Device.CPU,
+        device_index: int | None = None,
     ) -> None:
         self._local_model_path = Path(local_model_path) if local_model_path else None
         self._pipeline_name = pipeline_name
         self._device = device
+        self._device_index = device_index
         self._inference: object | None = None
 
     def _resolve_source(self) -> str | Path:
@@ -145,7 +147,11 @@ class PyannoteEmbeddingEngine:
         model = Model.from_pretrained(source)
         if model is None:
             raise RuntimeError(f"Модель эмбеддингов '{source}' недоступна")
-        model.to(torch.device(self._device.value))
+        if self._device is Device.CUDA and self._device_index is not None:
+            target_device = torch.device("cuda", self._device_index)
+        else:
+            target_device = torch.device(self._device.value)
+        model.to(target_device)
         self._inference = Inference(model, window="whole")
         return self._inference
 
@@ -411,6 +417,7 @@ def assign_speaker_names(
     audio_path: Path,
     min_similarity: float = DEFAULT_ENROLLMENT_MIN_SIMILARITY,
     device: Device = Device.CPU,
+    device_index: int | None = None,
     local_model_path: Path | str | None = None,
     engine: SpeakerEmbeddingEngine | None = None,
     waveform: np.ndarray | None = None,
@@ -439,6 +446,7 @@ def assign_speaker_names(
         audio_path=audio_path,
         min_similarity=min_similarity,
         device=device,
+        device_index=device_index,
         local_model_path=local_model_path,
         engine=engine,
         waveform=waveform,
@@ -455,6 +463,7 @@ def enroll_speakers(
     audio_path: Path,
     min_similarity: float = DEFAULT_ENROLLMENT_MIN_SIMILARITY,
     device: Device = Device.CPU,
+    device_index: int | None = None,
     local_model_path: Path | str | None = None,
     engine: SpeakerEmbeddingEngine | None = None,
     waveform: np.ndarray | None = None,
@@ -492,7 +501,7 @@ def enroll_speakers(
     emit(ProgressEvent("samples", "Загрузка образцов голоса", 0.0))
     try:
         active_engine = engine or PyannoteEmbeddingEngine(
-            local_model_path=local_model_path, device=device
+            local_model_path=local_model_path, device=device, device_index=device_index
         )
         emit(ProgressEvent("embeddings", "Загрузка модели эмбеддингов", 0.05))
         window_seconds = float(active_engine.window_seconds)

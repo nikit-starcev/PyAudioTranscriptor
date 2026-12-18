@@ -90,6 +90,7 @@ class PyannoteSpeakerDiarizer:
         self,
         device: Device,
         *,
+        device_index: int | None = None,
         pipeline_name: str = DEFAULT_PIPELINE,
         hf_token: str | None = None,
         local_model_path: Path | str | None = None,
@@ -99,6 +100,8 @@ class PyannoteSpeakerDiarizer:
         clustering_fb: float | None = None,
     ) -> None:
         self._device = device
+        #: Индекс GPU для ``DEVICE=cuda:N`` (``None`` — устройство по умолчанию).
+        self._device_index = device_index
         self._pipeline_name = pipeline_name
         self._local_model_path = Path(local_model_path) if local_model_path else None
         self._on_progress = on_progress
@@ -173,11 +176,17 @@ class PyannoteSpeakerDiarizer:
             )
         return str(self._local_model_path)
 
+    def _torch_device(self) -> Any:
+        """``torch.device`` с учётом индекса GPU (``cuda:N``)."""
+        import torch
+
+        if self._device is Device.CUDA and self._device_index is not None:
+            return torch.device("cuda", self._device_index)
+        return torch.device(self._device.value)
+
     def _load_pipeline(self) -> Any:
         if self._pipeline is not None:
             return self._pipeline
-
-        import torch
 
         pipeline_cls = _import_pipeline_class()
         local_checkpoint = self._local_checkpoint()
@@ -223,7 +232,7 @@ class PyannoteSpeakerDiarizer:
         # устройство (``instantiate`` вызывает повторную инициализацию пайплайна).
         self._apply_hyperparameters(pipeline)
 
-        pipeline.to(torch.device(self._device.value))
+        pipeline.to(self._torch_device())
         self._pipeline = pipeline
         return self._pipeline
 

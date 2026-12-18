@@ -681,10 +681,37 @@ def test_validate_settings_rejects_unknown_nemo_device() -> None:
     from audio_transcriber.web.settings import SettingsError, validate_settings
 
     settings = default_settings({})
-    settings.nemo_speech_device = "cuda"
+    settings.nemo_speech_device = "opencl"
 
     with pytest.raises(SettingsError):
         validate_settings(settings)
+
+
+def test_validate_settings_accepts_nemo_gpu_index() -> None:
+    from audio_transcriber.web.settings import validate_settings
+
+    settings = default_settings({})
+    settings.nemo_speech_device = "VULKAN:1"
+    validate_settings(settings)
+    assert settings.nemo_speech_device == "vulkan:1"
+
+
+@pytest.mark.parametrize("value", ["vulkan:", "vulkan:-1", "cuda:abc"])
+def test_validate_settings_rejects_bad_nemo_index(value: str) -> None:
+    from audio_transcriber.web.settings import SettingsError, validate_settings
+
+    settings = default_settings({})
+    settings.nemo_speech_device = value
+    with pytest.raises(SettingsError):
+        validate_settings(settings)
+
+
+def test_validate_settings_accepts_cuda_device_index() -> None:
+    from audio_transcriber.web.settings import validate_settings
+
+    settings = default_settings({})
+    settings.device = "cuda:1"
+    validate_settings(settings)
 
 
 def test_build_job_config_maps_diarization_engine(

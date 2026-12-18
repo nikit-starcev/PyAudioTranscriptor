@@ -217,11 +217,13 @@ from audio_transcriber.web.results import (
 )
 from audio_transcriber.web.runner import ConfigBuilder, JobRunner, PipelineFn
 from audio_transcriber.web.secrets import (
+    PROVIDER_KEY_FIELDS,
     SecretsError,
     SecretsStore,
     effective_api_key,
     effective_hf_token,
     effective_llm_api_key,
+    effective_provider_api_key,
     mask_hf_token,
     mask_secret,
 )
@@ -668,6 +670,21 @@ class SettingsUpdate(BaseModel):
     gigaam_vad: bool | None = None
     #: Режим изоляции тяжёлых движков (#143): ``off``/``subprocess``.
     engine_isolation: str | None = None
+    #: Ключи внешних облачных API ASR/диаризации (#151) — секреты
+    #: (``web-data/secrets.json``), не ``settings.json``. Пустая строка удаляет.
+    openai_api_key: str | None = None
+    deepgram_api_key: str | None = None
+    assemblyai_api_key: str | None = None
+    speechmatics_api_key: str | None = None
+    openai_api_base_url: str | None = None
+    openai_api_model: str | None = None
+    deepgram_api_base_url: str | None = None
+    deepgram_api_model: str | None = None
+    assemblyai_api_base_url: str | None = None
+    speechmatics_api_base_url: str | None = None
+    external_api_timeout: float | None = None
+    external_api_max_retries: int | None = None
+    external_api_poll_interval: float | None = None
 
 
 class CacheClearRequest(BaseModel):
@@ -883,6 +900,10 @@ def create_app(
         api_key = effective_llm_api_key(secrets_store, env_defaults())
         if api_key:
             overrides["LLM_API_KEY"] = api_key
+        for _field, env_name in PROVIDER_KEY_FIELDS.items():
+            provider_key = effective_provider_api_key(secrets_store, env_name, env_defaults())
+            if provider_key:
+                overrides[env_name] = provider_key
         # Активный пользовательский шаблон промпта резюме (#97) применяется к
         # задаче при постановке; кнопка «Сформировать протокол» может переопределить.
         prompt_body = active_summary_prompt_body()
@@ -1401,6 +1422,17 @@ def register_api(
     def _effective_llm_key() -> str | None:
         return effective_llm_api_key(secrets_store, env_defaults())
 
+    def _provider_keys() -> dict[str, str | None]:
+        return {
+            field: effective_provider_api_key(secrets_store, env_name, env_defaults())
+            for field, env_name in PROVIDER_KEY_FIELDS.items()
+        }
+
+    def _attach_provider_key_status(payload: dict[str, object]) -> None:
+        for field, key in _provider_keys().items():
+            payload[f"{field}_set"] = key is not None
+            payload[f"{field}_masked"] = mask_secret(key)
+
     #: Последний JSON результата до переноса окна (#40/#41) — для одношаговой
     #: отмены. Хранится в памяти процесса (локальный однопользовательский
     #: сервер) и сбрасывается любой другой правкой говорящих.
@@ -1607,6 +1639,7 @@ def register_api(
         api_key = _effective_llm_key()
         payload["llm_api_key_set"] = api_key is not None
         payload["llm_api_key_masked"] = mask_secret(api_key)
+        _attach_provider_key_status(payload)
         return payload
 
     @router.put("/settings")
@@ -1618,6 +1651,9 @@ def register_api(
         raw_token = updates.pop("hf_token", None)
         api_key_requested = "llm_api_key" in updates
         raw_api_key = updates.pop("llm_api_key", None)
+        provider_keys_requested = {
+            field: updates.pop(field) for field in PROVIDER_KEY_FIELDS if field in updates
+        }
         try:
             base = (
                 apply_hardware_preset(
@@ -1633,6 +1669,8 @@ def register_api(
                 secrets_store.set_hf_token(raw_token)
             if api_key_requested:
                 secrets_store.set_llm_api_key(raw_api_key)
+            for field, raw_value in provider_keys_requested.items():
+                secrets_store.set_provider_api_key(field, raw_value)
         except (SettingsError, SecretsError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         # Настройки/секреты могли повлиять на результат проверок — сбрасываем кэш.
@@ -1649,6 +1687,7 @@ def register_api(
         api_key = _effective_llm_key()
         result["llm_api_key_set"] = api_key is not None
         result["llm_api_key_masked"] = mask_secret(api_key)
+        _attach_provider_key_status(result)
         return result
 
     def _api_key_status() -> dict[str, object]:

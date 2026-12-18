@@ -8,12 +8,36 @@
 from __future__ import annotations
 
 import logging
+import re
 from functools import lru_cache
 
 from audio_transcriber.domain.enums import Device
-from audio_transcriber.utils.exceptions import DeviceNotAvailableError
+from audio_transcriber.utils.exceptions import ConfigurationError, DeviceNotAvailableError
 
 logger = logging.getLogger(__name__)
+
+_DEVICE_SPEC_RE = re.compile(r"^(auto|cpu|cuda)(?::(\d+))?$")
+
+
+def parse_device_value(raw: str) -> tuple[Device, int | None]:
+    """Разбирает ``DEVICE``/``--device``: ``auto``/``cpu``/``cuda`` или ``cuda:N``.
+
+    Возвращает базовое устройство и индекс GPU (``None``, если не задан).
+    :raises ConfigurationError: на неизвестное значение или индекс у не-CUDA.
+    """
+    value = (raw or "").strip().casefold()
+    match = _DEVICE_SPEC_RE.fullmatch(value)
+    if match is None:
+        raise ConfigurationError(
+            f"Неизвестное устройство: {raw!r} (допустимо: auto, cpu, cuda, cuda:N)"
+        )
+    device = Device(match.group(1))
+    index_raw = match.group(2)
+    if index_raw is None:
+        return device, None
+    if device is not Device.CUDA:
+        raise ConfigurationError(f"Индекс GPU допустим только для cuda:N: {raw!r}")
+    return device, int(index_raw)
 
 
 @lru_cache(maxsize=1)

@@ -31,6 +31,7 @@ class SubprocessWhisperRecognizer:
         model_name: str,
         device: Device,
         *,
+        device_index: int | None = None,
         initial_prompt: str | None = None,
         hotwords: str | None = None,
         on_progress: ProgressCallback | None = None,
@@ -39,6 +40,7 @@ class SubprocessWhisperRecognizer:
     ) -> None:
         self._model_name = model_name
         self._device = device
+        self._device_index = device_index
         self._initial_prompt = initial_prompt
         self._hotwords = hotwords
         self._on_progress = on_progress
@@ -46,13 +48,16 @@ class SubprocessWhisperRecognizer:
         self._timeout = timeout
 
     def _options(self) -> dict[str, object]:
-        return {
+        options: dict[str, object] = {
             "model_name": self._model_name,
             "device": self._device.value,
             "initial_prompt": self._initial_prompt,
             "hotwords": self._hotwords,
             "word_timestamps": self._word_timestamps,
         }
+        if self._device_index is not None:
+            options["device_index"] = self._device_index
+        return options
 
     def transcribe(
         self, audio_path: Path, *, language: str | None = None

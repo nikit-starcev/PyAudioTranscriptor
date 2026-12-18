@@ -11,6 +11,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from audio_transcriber.cleaning.repetition_filter import (
     DEFAULT_REPEAT_MIN_WORDS,
@@ -18,10 +19,10 @@ from audio_transcriber.cleaning.repetition_filter import (
 )
 from audio_transcriber.config import defaults as config_defaults
 from audio_transcriber.config.defaults import (
-    DEFAULT_CONTEXT_SIZE as DEFAULT_LLM_CONTEXT_SIZE,
-)
-from audio_transcriber.config.defaults import (
+    DEFAULT_ASSEMBLYAI_API_BASE_URL,
     DEFAULT_DEEP_FILTER_BINARY,
+    DEFAULT_DEEPGRAM_API_BASE_URL,
+    DEFAULT_DEEPGRAM_API_MODEL,
     DEFAULT_DIARIZATION_ENGINE,
     DEFAULT_DIARIZATION_ESTIMATE_ENABLED,
     DEFAULT_DIARIZATION_ESTIMATE_MODEL,
@@ -44,6 +45,10 @@ from audio_transcriber.config.defaults import (
     DEFAULT_ENROLLMENT_MAX_SAMPLE_SECONDS,
     DEFAULT_ENROLLMENT_MIN_SAMPLE_SECONDS,
     DEFAULT_ENROLLMENT_MIN_SIMILARITY,
+    DEFAULT_EXTERNAL_API_MAX_RETRIES,
+    DEFAULT_EXTERNAL_API_POLL_INTERVAL,
+    DEFAULT_EXTERNAL_API_RETRY_BACKOFF,
+    DEFAULT_EXTERNAL_API_TIMEOUT,
     DEFAULT_GIGAAM_MODEL,
     DEFAULT_HYBRID_CONTEXT_SECONDS,
     DEFAULT_HYBRID_LOW_LOGPROB_THRESHOLD,
@@ -57,9 +62,12 @@ from audio_transcriber.config.defaults import (
     DEFAULT_NEMO_SPEECH_BINARY,
     DEFAULT_NEMO_SPEECH_DEVICE,
     DEFAULT_NEMO_SPEECH_MODEL,
+    DEFAULT_OPENAI_API_BASE_URL,
+    DEFAULT_OPENAI_API_MODEL,
     DEFAULT_REFERENCE_PREPARE,
     DEFAULT_REFERENCE_TARGET_DBFS,
     DEFAULT_SENTENCE_MERGE_MAX_GAP,
+    DEFAULT_SPEECHMATICS_API_BASE_URL,
     DEFAULT_VOICES_DIR,
     NEMO_SPEECH_MAX_SPEAKERS,
     VALID_DIARIZATION_ENGINES,
@@ -67,6 +75,10 @@ from audio_transcriber.config.defaults import (
     VALID_ENGINE_ISOLATION,
     VALID_LLM_PROVIDERS,
     VALID_NEMO_SPEECH_DEVICES,
+    is_valid_nemo_speech_device,
+)
+from audio_transcriber.config.defaults import (
+    DEFAULT_CONTEXT_SIZE as DEFAULT_LLM_CONTEXT_SIZE,
 )
 from audio_transcriber.correction.defaults import (
     DEFAULT_CORRECTION_MAX_CANDIDATES,
@@ -111,6 +123,9 @@ class AppConfig:
     model_name: str = "large-v3-turbo"
     language: str | None = None
     device: Device = Device.AUTO
+    #: Индекс GPU для ``cuda:N`` (``DEVICE=cuda:N``): применяется к диаризации
+    #: pyannote/enrollment и faster-whisper. ``None`` — устройство по умолчанию.
+    cuda_device_index: int | None = None
     export_formats: tuple[ExportFormat, ...] = (ExportFormat.TXT,)
     num_speakers: int | None = None
     # Диапазон числа говорящих для диаризации (аргументы вызова пайплайна
@@ -311,6 +326,24 @@ class AppConfig:
     # Таймаут одного HTTP-запроса к llama-server (секунды). Раньше был зашит в
     # клиенте (600 с); теперь настраивается через LLM_REQUEST_TIMEOUT/CLI.
     llm_request_timeout: float = DEFAULT_LLM_REQUEST_TIMEOUT
+    # --- Внешние облачные API ASR/диаризации (#151) --------------------------
+    # Ключи — секреты (в веб-интерфейсе хранятся в secrets.json), в логи не
+    # попадают. Данные уходят на внешний сервер только при явном выборе
+    # соответствующего бэкенда/движка.
+    openai_api_key: str | None = None
+    openai_api_base_url: str = DEFAULT_OPENAI_API_BASE_URL
+    openai_api_model: str = DEFAULT_OPENAI_API_MODEL
+    deepgram_api_key: str | None = None
+    deepgram_api_base_url: str = DEFAULT_DEEPGRAM_API_BASE_URL
+    deepgram_api_model: str = DEFAULT_DEEPGRAM_API_MODEL
+    assemblyai_api_key: str | None = None
+    assemblyai_api_base_url: str = DEFAULT_ASSEMBLYAI_API_BASE_URL
+    speechmatics_api_key: str | None = None
+    speechmatics_api_base_url: str = DEFAULT_SPEECHMATICS_API_BASE_URL
+    external_api_timeout: float = DEFAULT_EXTERNAL_API_TIMEOUT
+    external_api_max_retries: int = DEFAULT_EXTERNAL_API_MAX_RETRIES
+    external_api_retry_backoff: float = DEFAULT_EXTERNAL_API_RETRY_BACKOFF
+    external_api_poll_interval: float = DEFAULT_EXTERNAL_API_POLL_INTERVAL
     llm_suggest_terms: bool = False
     # Определять имена участников через LLM (независимо от правки терминов).
     llm_extract_names: bool = False
@@ -551,6 +584,7 @@ class AppConfig:
         self._validate_hybrid()
 
         self._validate_llm_provider()
+        self._validate_external_apis()
 
         for glossary_path in self.glossary_path:
             if not glossary_path.is_file():
@@ -667,12 +701,27 @@ class AppConfig:
         self.diarization_engine = engine
 
         device = (self.nemo_speech_device or "").strip().casefold()
-        if device not in VALID_NEMO_SPEECH_DEVICES:
+        if not is_valid_nemo_speech_device(device):
             raise ConfigurationError(
                 f"Неизвестное устройство NeMo-Speech.cpp: {self.nemo_speech_device!r} "
-                f"(допустимо: {', '.join(VALID_NEMO_SPEECH_DEVICES)})"
+                f"(допустимо: {', '.join(VALID_NEMO_SPEECH_DEVICES)} или "
+                "vulkan:N / cuda:N с индексом GPU)"
             )
         self.nemo_speech_device = device
+
+        if self.cuda_device_index is not None:
+            if (
+                not isinstance(self.cuda_device_index, int)
+                or isinstance(self.cuda_device_index, bool)
+                or self.cuda_device_index < 0
+            ):
+                raise ConfigurationError(
+                    "Индекс CUDA-устройства должен быть целым неотрицательным числом"
+                )
+            if self.device is not Device.CUDA:
+                raise ConfigurationError(
+                    "Индекс CUDA-устройства допустим только при DEVICE=cuda"
+                )
 
         if not isinstance(self.nemo_speech_binary, str) or not self.nemo_speech_binary.strip():
             raise ConfigurationError("NEMO_SPEECH_BINARY должно быть непустой строкой")
@@ -907,6 +956,110 @@ class AppConfig:
             provider,
             self.llm_base_url,
         )
+
+    def _validate_external_apis(self) -> None:
+        """Проверяет настройки внешних облачных API ASR/диаризации (#151).
+
+        Ключ обязателен только для выбранного внешнего бэкенда/движка; пустые
+        строки нормализуются в ``None``. base_url обязан быть абсолютным
+        http(s)-URL. При выборе внешнего API пишем предупреждение в лог: данные
+        покидают локальную машину.
+        """
+        for field_name in (
+            "openai_api_key",
+            "deepgram_api_key",
+            "assemblyai_api_key",
+            "speechmatics_api_key",
+        ):
+            value = getattr(self, field_name)
+            if isinstance(value, str):
+                setattr(self, field_name, value.strip() or None)
+            elif value is not None:
+                raise ConfigurationError(f"{field_name.upper()} должно быть строкой")
+
+        for field_name in (
+            "openai_api_base_url",
+            "deepgram_api_base_url",
+            "assemblyai_api_base_url",
+            "speechmatics_api_base_url",
+            "openai_api_model",
+            "deepgram_api_model",
+        ):
+            value = getattr(self, field_name)
+            if not isinstance(value, str):
+                raise ConfigurationError(f"{field_name.upper()} должно быть строкой")
+            setattr(self, field_name, value.strip())
+
+        if not self.openai_api_base_url:
+            self.openai_api_base_url = DEFAULT_OPENAI_API_BASE_URL
+        if not self.deepgram_api_base_url:
+            self.deepgram_api_base_url = DEFAULT_DEEPGRAM_API_BASE_URL
+        if not self.assemblyai_api_base_url:
+            self.assemblyai_api_base_url = DEFAULT_ASSEMBLYAI_API_BASE_URL
+        if not self.speechmatics_api_base_url:
+            self.speechmatics_api_base_url = DEFAULT_SPEECHMATICS_API_BASE_URL
+        if not self.openai_api_model:
+            self.openai_api_model = DEFAULT_OPENAI_API_MODEL
+        if not self.deepgram_api_model:
+            self.deepgram_api_model = DEFAULT_DEEPGRAM_API_MODEL
+
+        for label, url in (
+            ("OPENAI_API_BASE_URL", self.openai_api_base_url),
+            ("DEEPGRAM_API_BASE_URL", self.deepgram_api_base_url),
+            ("ASSEMBLYAI_API_BASE_URL", self.assemblyai_api_base_url),
+            ("SPEECHMATICS_API_BASE_URL", self.speechmatics_api_base_url),
+        ):
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ConfigurationError(f"Некорректный {label}: {url!r}")
+
+        if isinstance(self.external_api_timeout, bool) or self.external_api_timeout <= 0:
+            raise ConfigurationError("EXTERNAL_API_TIMEOUT должно быть положительным числом")
+        if (
+            isinstance(self.external_api_max_retries, bool)
+            or not isinstance(self.external_api_max_retries, int)
+            or self.external_api_max_retries < 0
+        ):
+            raise ConfigurationError("EXTERNAL_API_MAX_RETRIES должно быть целым числом >= 0")
+        if isinstance(self.external_api_poll_interval, bool) or self.external_api_poll_interval <= 0:
+            raise ConfigurationError("EXTERNAL_API_POLL_INTERVAL должно быть положительным числом")
+        if isinstance(self.external_api_retry_backoff, bool) or self.external_api_retry_backoff < 0:
+            raise ConfigurationError("EXTERNAL_API_RETRY_BACKOFF не может быть отрицательным")
+
+        required: list[tuple[str, str | None, str]] = []
+        if self.asr_backend is AsrBackend.OPENAI_API:
+            required.append(("OPENAI_API_KEY", self.openai_api_key, "ASR openai-api"))
+        if self.asr_backend is AsrBackend.DEEPGRAM:
+            required.append(("DEEPGRAM_API_KEY", self.deepgram_api_key, "ASR deepgram"))
+        if self.asr_backend is AsrBackend.ASSEMBLYAI:
+            required.append(("ASSEMBLYAI_API_KEY", self.assemblyai_api_key, "ASR assemblyai"))
+        if self.asr_backend is AsrBackend.SPEECHMATICS:
+            required.append(("SPEECHMATICS_API_KEY", self.speechmatics_api_key, "ASR speechmatics"))
+        if self.diarization_enabled:
+            engine = (self.diarization_engine or "").strip().casefold()
+            if engine == "deepgram":
+                required.append(("DEEPGRAM_API_KEY", self.deepgram_api_key, "диаризация deepgram"))
+            elif engine == "assemblyai":
+                required.append(
+                    ("ASSEMBLYAI_API_KEY", self.assemblyai_api_key, "диаризация assemblyai")
+                )
+            elif engine == "speechmatics":
+                required.append(
+                    ("SPEECHMATICS_API_KEY", self.speechmatics_api_key, "диаризация speechmatics")
+                )
+        missing = [label for label, value, _usage in required if not value]
+        if missing:
+            raise ConfigurationError(
+                "Выбран внешний API, но не задан ключ: "
+                + ", ".join(missing)
+                + ". Укажите ключ в config.env или в секретах веб-интерфейса."
+            )
+        if required:
+            logger.warning(
+                "Внешний API (%s): данные аудио/стенограммы отправляются на внешний "
+                "сервер — локальность обработки не гарантируется.",
+                "; ".join(usage for _label, _value, usage in required),
+            )
 
     def _validate_gigaam(self) -> None:
         """Проверяет параметры бэкенда GigaAM (onnx-asr)."""

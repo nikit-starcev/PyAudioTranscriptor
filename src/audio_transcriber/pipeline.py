@@ -81,7 +81,15 @@ from audio_transcriber.merging.same_name import merge_same_name_speakers
 from audio_transcriber.merging.sentence_merger import SentenceMerger
 from audio_transcriber.merging.split import SpeakerChangeSplitter
 from audio_transcriber.progress import ProgressCallback, ProgressEvent
+from audio_transcriber.transcription.assemblyai import (
+    ASR_IMPL_VERSION as ASSEMBLYAI_ASR_IMPL_VERSION,
+)
+from audio_transcriber.transcription.assemblyai import AssemblyAIRecognizer
 from audio_transcriber.transcription.base import SpeechRecognizer
+from audio_transcriber.transcription.deepgram import (
+    ASR_IMPL_VERSION as DEEPGRAM_ASR_IMPL_VERSION,
+)
+from audio_transcriber.transcription.deepgram import DeepgramRecognizer
 from audio_transcriber.transcription.gigaam_engine import (
     ASR_IMPL_VERSION as GIGAAM_ASR_IMPL_VERSION,
 )
@@ -91,6 +99,14 @@ from audio_transcriber.transcription.hybrid import (
     HybridOptions,
     HybridSpeechRecognizer,
 )
+from audio_transcriber.transcription.openai_api import (
+    ASR_IMPL_VERSION as OPENAI_API_ASR_IMPL_VERSION,
+)
+from audio_transcriber.transcription.openai_api import OpenAIApiRecognizer
+from audio_transcriber.transcription.speechmatics import (
+    ASR_IMPL_VERSION as SPEECHMATICS_ASR_IMPL_VERSION,
+)
+from audio_transcriber.transcription.speechmatics import SpeechmaticsRecognizer
 from audio_transcriber.transcription.whisper_cpp_engine import (
     ASR_IMPL_VERSION,
     DEFAULT_CHUNK_OVERLAP,
@@ -280,10 +296,57 @@ def _build_single_recognizer(
             use_vad=config.gigaam_vad,
             on_progress=on_progress,
         )
+    if backend is AsrBackend.OPENAI_API:
+        return OpenAIApiRecognizer(
+            config.openai_api_key,
+            model=config.openai_api_model,
+            base_url=config.openai_api_base_url,
+            timeout=config.external_api_timeout,
+            max_retries=config.external_api_max_retries,
+            retry_backoff=config.external_api_retry_backoff,
+            poll_interval=config.external_api_poll_interval,
+            word_timestamps=config.word_timestamps,
+            on_progress=on_progress,
+        )
+    if backend is AsrBackend.DEEPGRAM:
+        return DeepgramRecognizer(
+            config.deepgram_api_key,
+            model=config.deepgram_api_model,
+            base_url=config.deepgram_api_base_url,
+            timeout=config.external_api_timeout,
+            max_retries=config.external_api_max_retries,
+            retry_backoff=config.external_api_retry_backoff,
+            poll_interval=config.external_api_poll_interval,
+            word_timestamps=config.word_timestamps,
+            on_progress=on_progress,
+        )
+    if backend is AsrBackend.ASSEMBLYAI:
+        return AssemblyAIRecognizer(
+            config.assemblyai_api_key,
+            base_url=config.assemblyai_api_base_url,
+            timeout=config.external_api_timeout,
+            max_retries=config.external_api_max_retries,
+            retry_backoff=config.external_api_retry_backoff,
+            poll_interval=config.external_api_poll_interval,
+            word_timestamps=config.word_timestamps,
+            on_progress=on_progress,
+        )
+    if backend is AsrBackend.SPEECHMATICS:
+        return SpeechmaticsRecognizer(
+            config.speechmatics_api_key,
+            base_url=config.speechmatics_api_base_url,
+            timeout=config.external_api_timeout,
+            max_retries=config.external_api_max_retries,
+            retry_backoff=config.external_api_retry_backoff,
+            poll_interval=config.external_api_poll_interval,
+            word_timestamps=config.word_timestamps,
+            on_progress=on_progress,
+        )
     if config.engine_isolation == "subprocess":
         return SubprocessWhisperRecognizer(
             config.model_name,
             device,
+            device_index=config.cuda_device_index,
             initial_prompt=config.initial_prompt,
             hotwords=config.hotwords,
             on_progress=on_progress,
@@ -292,6 +355,7 @@ def _build_single_recognizer(
     return WhisperSpeechRecognizer(
         config.model_name,
         device,
+        device_index=config.cuda_device_index,
         initial_prompt=config.initial_prompt,
         hotwords=config.hotwords,
         on_progress=on_progress,
@@ -407,6 +471,20 @@ def _asr_cache_params(
         params["gigaam_quantization"] = config.gigaam_quantization
         params["gigaam_vad"] = config.gigaam_vad
         params["asr_impl_version"] = GIGAAM_ASR_IMPL_VERSION
+    elif config.asr_backend is AsrBackend.OPENAI_API:
+        params["openai_api_model"] = config.openai_api_model
+        params["openai_api_base_url"] = config.openai_api_base_url
+        params["asr_impl_version"] = OPENAI_API_ASR_IMPL_VERSION
+    elif config.asr_backend is AsrBackend.DEEPGRAM:
+        params["deepgram_api_model"] = config.deepgram_api_model
+        params["deepgram_api_base_url"] = config.deepgram_api_base_url
+        params["asr_impl_version"] = DEEPGRAM_ASR_IMPL_VERSION
+    elif config.asr_backend is AsrBackend.ASSEMBLYAI:
+        params["assemblyai_api_base_url"] = config.assemblyai_api_base_url
+        params["asr_impl_version"] = ASSEMBLYAI_ASR_IMPL_VERSION
+    elif config.asr_backend is AsrBackend.SPEECHMATICS:
+        params["speechmatics_api_base_url"] = config.speechmatics_api_base_url
+        params["asr_impl_version"] = SPEECHMATICS_ASR_IMPL_VERSION
     else:
         params["model"] = config.model_name
 
@@ -870,6 +948,7 @@ def run_pipeline(
                 audio_path=audio_path,
                 min_similarity=config.enrollment_min_similarity,
                 device=diarization_device,
+                device_index=config.cuda_device_index,
                 local_model_path=config.pyannote_local_model,
                 engine=active_enrollment_engine,
                 waveform=shared_waveform.get() if shared_waveform is not None else None,

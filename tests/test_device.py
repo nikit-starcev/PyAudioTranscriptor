@@ -53,3 +53,27 @@ def test_is_cuda_available_reflects_torch(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     device_module.is_cuda_available.cache_clear()
     assert device_module.is_cuda_available() is False
+
+
+def test_parse_device_value_accepts_cuda_index() -> None:
+    assert device_module.parse_device_value("CUDA:1") == (Device.CUDA, 1)
+    assert device_module.parse_device_value("auto") == (Device.AUTO, None)
+    assert device_module.parse_device_value("cpu") == (Device.CPU, None)
+
+
+@pytest.mark.parametrize("value", ["cuda:", "cuda:-1", "cuda:abc", "gpu", "cpu:1"])
+def test_parse_device_value_rejects_invalid(value: str) -> None:
+    from audio_transcriber.utils.exceptions import ConfigurationError
+
+    with pytest.raises(ConfigurationError):
+        device_module.parse_device_value(value)
+
+
+def test_pyannote_engine_uses_cuda_index() -> None:
+    import torch
+
+    from audio_transcriber.diarization.pyannote_engine import PyannoteSpeakerDiarizer
+
+    diarizer = PyannoteSpeakerDiarizer(Device.CUDA, device_index=1)
+    assert diarizer._torch_device() == torch.device("cuda", 1)
+    assert PyannoteSpeakerDiarizer(Device.CPU)._torch_device() == torch.device("cpu")

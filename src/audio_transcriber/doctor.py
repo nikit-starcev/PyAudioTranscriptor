@@ -54,6 +54,16 @@ MIN_PYTHON = (3, 12)
 
 #: Значения по умолчанию, если ``config.env`` отсутствует.
 DEFAULT_ASR_BACKEND = AsrBackend.FASTER_WHISPER
+#: Внешние облачные движки/бэкенды (#151): локальные модели/torch не нужны.
+EXTERNAL_DIARIZATION_ENGINES = frozenset({"deepgram", "assemblyai", "speechmatics"})
+EXTERNAL_ASR_BACKENDS = frozenset(
+    {
+        AsrBackend.OPENAI_API.value,
+        AsrBackend.DEEPGRAM.value,
+        AsrBackend.ASSEMBLYAI.value,
+        AsrBackend.SPEECHMATICS.value,
+    }
+)
 DEFAULT_OUTPUT_DIR = "output"
 DEFAULT_WHISPER_BINARY = "whisper-cli"
 DEFAULT_LLM_BINARY = "llama-server"
@@ -298,7 +308,11 @@ def _dependencies(env: Mapping[str, str]) -> list[tuple[str, str, bool]]:
     engine = _diarization_engine(env)
     # При явном nemo-speech/hybrid/sherpa pyannote/torch не нужны (нет
     # fallback); в режиме auto pyannote остаётся резервом, поэтому критичен.
-    pyannote_needed = diarization and engine not in {"nemo-speech", "hybrid", "sherpa"}
+    pyannote_needed = (
+        diarization
+        and engine not in {"nemo-speech", "hybrid", "sherpa"}
+        and engine not in EXTERNAL_DIARIZATION_ENGINES
+    )
     checks = [
         ("av", "av (декодирование аудио)", True),
         ("faster_whisper", "faster-whisper", backend == AsrBackend.FASTER_WHISPER.value),
@@ -311,7 +325,7 @@ def _dependencies(env: Mapping[str, str]) -> list[tuple[str, str, bool]]:
     # sherpa-onnx нужен оценщику N и гибриду (некритично — есть fallback), а
     # при явном движке ``sherpa`` он обязателен (fallback-движка нет).
     sherpa_explicit = diarization and engine == "sherpa"
-    sherpa_optional = diarization and (
+    sherpa_optional = diarization and engine not in EXTERNAL_DIARIZATION_ENGINES and (
         estimate_enabled or (hybrid_enabled and engine == "hybrid")
     )
     if sherpa_explicit or sherpa_optional:
@@ -508,7 +522,7 @@ def _check_nemo_speech(env: Mapping[str, str]) -> list[DoctorCheck]:
     if not _truthy(env.get("DIARIZATION_ENABLED"), default=True):
         return []
     engine = _diarization_engine(env)
-    if engine in {"pyannote", "sherpa"}:
+    if engine in {"pyannote", "sherpa"} or engine in EXTERNAL_DIARIZATION_ENGINES:
         return []
 
     explicit = engine in {"nemo-speech", "hybrid"}
@@ -717,7 +731,11 @@ def _check_models(env: Mapping[str, str]) -> list[DoctorCheck]:
             )
         )
 
-    if diarization and _diarization_engine(env) not in {"nemo-speech", "hybrid", "sherpa"}:
+    if (
+        diarization
+        and _diarization_engine(env) not in {"nemo-speech", "hybrid", "sherpa"}
+        and _diarization_engine(env) not in EXTERNAL_DIARIZATION_ENGINES
+    ):
         raw = env.get("PYANNOTE_LOCAL_MODEL", "").strip()
         if raw:
             path = Path(raw)
@@ -923,7 +941,12 @@ def _check_hf_token(env: Mapping[str, str]) -> DoctorCheck:
     diarization = _truthy(env.get("DIARIZATION_ENABLED"), default=True)
     local_model = env.get("PYANNOTE_LOCAL_MODEL", "").strip()
     engine = _diarization_engine(env)
-    needed = diarization and not local_model and engine not in {"nemo-speech", "hybrid", "sherpa"}
+    needed = (
+        diarization
+        and not local_model
+        and engine not in {"nemo-speech", "hybrid", "sherpa"}
+        and engine not in EXTERNAL_DIARIZATION_ENGINES
+    )
     if not needed:
         return DoctorCheck(
             key="hf_token",
@@ -1047,6 +1070,8 @@ def _estimate_config_memory_gb(env: Mapping[str, str]) -> float:
             total += 0.2
         elif engine == "hybrid":
             total += 0.4
+        elif engine in EXTERNAL_DIARIZATION_ENGINES:
+            pass  # внешний API — локальной модели нет
         else:  # auto / pyannote
             total += 0.9
 

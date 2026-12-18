@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+
 # 4096 токенов: 7B Q4_K_M влезает в 8 ГБ VRAM вместе с рабочим столом.
 DEFAULT_CONTEXT_SIZE = 4096
 
@@ -76,8 +78,35 @@ DEFAULT_DIARIZATION_MIN_DURATION_OFF = 0.5
 #: не сконфигурирован (бинарник недоступен), иначе nemo-speech.
 DEFAULT_DIARIZATION_ENGINE = "auto"
 
-#: Допустимые движки диаризации.
-VALID_DIARIZATION_ENGINES = ("auto", "pyannote", "nemo-speech", "hybrid", "sherpa")
+#: Допустимые движки диаризации (локальные и внешние облачные API, #151).
+VALID_DIARIZATION_ENGINES = (
+    "auto",
+    "pyannote",
+    "nemo-speech",
+    "hybrid",
+    "sherpa",
+    "deepgram",
+    "assemblyai",
+    "speechmatics",
+)
+
+# --- Внешние облачные API ASR/диаризации (#151) ------------------------------
+#: Базовые URL и модели провайдеров по умолчанию. Ключи — только в секретах.
+DEFAULT_OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OPENAI_API_MODEL = "whisper-1"
+DEFAULT_DEEPGRAM_API_BASE_URL = "https://api.deepgram.com/v1"
+DEFAULT_DEEPGRAM_API_MODEL = "nova-2"
+DEFAULT_ASSEMBLYAI_API_BASE_URL = "https://api.assemblyai.com/v2"
+DEFAULT_SPEECHMATICS_API_BASE_URL = "https://asr.api.speechmatics.com/v2"
+
+#: Таймаут одного HTTP-запроса/ожидания задачи внешнего API (секунды).
+DEFAULT_EXTERNAL_API_TIMEOUT = 600.0
+#: Сколько раз повторять запрос при временных сбоях (5xx/429/сеть).
+DEFAULT_EXTERNAL_API_MAX_RETRIES = 2
+#: Базовая задержка между повторами (секунды, экспоненциально).
+DEFAULT_EXTERNAL_API_RETRY_BACKOFF = 0.5
+#: Интервал опроса асинхронных задач (AssemblyAI/Speechmatics), секунды.
+DEFAULT_EXTERNAL_API_POLL_INTERVAL = 1.0
 
 #: Допустимые linkage глобальной кластеризации гибрида. ``ward`` требует
 #: евклидовой метрики, ``complete``/``average``/``single`` — косинусной.
@@ -94,8 +123,19 @@ DEFAULT_NEMO_SPEECH_MODEL = "nvidia/diar_streaming_sortformer_4spk-v2"
 #: Устройство для ``nemo-speech diarize --device`` по умолчанию.
 DEFAULT_NEMO_SPEECH_DEVICE = "auto"
 
-#: Допустимые устройства NeMo-Speech.cpp (Vulkan-сборка использует GPU).
+#: Базовые (без индекса GPU) допустимые устройства NeMo-Speech.cpp.
 VALID_NEMO_SPEECH_DEVICES = ("auto", "vulkan", "cpu")
+
+#: Полный формат ``--device`` nemo-speech: ``auto``/``cpu``/``metal`` и
+#: ``vulkan[:N]``/``cuda[:N]`` (индекс GPU на машине с несколькими картами).
+NEMO_SPEECH_DEVICE_PATTERN = re.compile(
+    r"^(?:auto|cpu|metal|cuda(?::\d+)?|vulkan(?::\d+)?)$"
+)
+
+
+def is_valid_nemo_speech_device(value: str) -> bool:
+    """Допустимо ли устройство NeMo-Speech.cpp (включая ``vulkan:N``/``cuda:N``)."""
+    return bool(NEMO_SPEECH_DEVICE_PATTERN.fullmatch((value or "").strip().casefold()))
 
 #: Максимум спикеров у модели Sortformer (EEND, фиксированная голова на 4).
 #: ``num_speakers``/``max_speakers`` выше лимита не поддерживаются — движок

@@ -9,6 +9,20 @@
 
 ### Added
 
+- **Выбор конкретной видеокарты для диаризации (#152)**: `NEMO_SPEECH_DEVICE`
+  принимает `vulkan:N`/`cuda:N` (и `metal`), веб-UI — поле с подсказками из
+  `nemo-speech doctor`; `DEVICE=cuda:N` передаётся в pyannote/enrollment и
+  faster-whisper (включая subprocess-изоляцию). Валидация настроек и CLI
+  обновлены, ключ кэша уже учитывает `nemo_speech_device`.
+
+- **Внешние облачные API ASR/диаризации (#151)**: адаптеры `openai-api`
+  (Whisper API/gpt-4o-transcribe, чанкинг >25 МБ), `deepgram`, `assemblyai`,
+  `speechmatics` для ASR и `deepgram`/`assemblyai`/`speechmatics` для
+  диаризации; общий HTTP-клиент с таймаутами/ретраями, нормализация таймкодов
+  (мс→с) и говорящих (`SPEAKER_NN`), ключи — в `secrets.json`/`config.env`
+  (маскируются), fail-fast при отсутствии ключа, предупреждение о приватности
+  и подтверждение в веб-UI; тесты на моках HTTP.
+
 - **Инфраструктура обратной связи** (#149): **Issue Forms** для баг-репортов и идей (версия, ОС,
   бэкенд ASR/устройство, движок диаризации, шаги, лог/`doctor`, обязательный чекбокс «удалил
   секреты») + `config.yml`; **SECURITY.md** (приватное сообщение об уязвимостях); **CONTRIBUTING.md**

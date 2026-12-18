@@ -24,6 +24,7 @@ class WhisperSpeechRecognizer:
         model_name: str,
         device: Device,
         *,
+        device_index: int | None = None,
         initial_prompt: str | None = None,
         hotwords: str | None = None,
         on_progress: ProgressCallback | None = None,
@@ -31,6 +32,7 @@ class WhisperSpeechRecognizer:
     ) -> None:
         self._model_name = model_name
         self._device = device
+        self._device_index = device_index
         self._initial_prompt = initial_prompt
         self._hotwords = hotwords
         self._on_progress = on_progress
@@ -57,10 +59,14 @@ class WhisperSpeechRecognizer:
             # "default" поручает CTranslate2 самому выбрать быстрый тип
             # вычислений, который реально поддерживается конкретным GPU/CPU
             # (например, старые GPU без эффективного float16 получат int8).
+            model_kwargs: dict[str, Any] = {}
+            if self._device_index is not None and self._device is Device.CUDA:
+                model_kwargs["device_index"] = self._device_index
             self._model = WhisperModel(
                 self._model_name,
                 device=self._device.value,
                 compute_type="default",
+                **model_kwargs,
             )
         except Exception as exc:
             raise TranscriptionError(

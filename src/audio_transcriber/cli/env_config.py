@@ -37,6 +37,9 @@ from audio_transcriber.config.defaults import (
     DEFAULT_ENROLLMENT_MAX_SAMPLE_SECONDS,
     DEFAULT_ENROLLMENT_MIN_SAMPLE_SECONDS,
     DEFAULT_ENROLLMENT_MIN_SIMILARITY,
+    DEFAULT_EXTERNAL_API_MAX_RETRIES,
+    DEFAULT_EXTERNAL_API_POLL_INTERVAL,
+    DEFAULT_EXTERNAL_API_TIMEOUT,
     DEFAULT_HYBRID_CONTEXT_SECONDS,
     DEFAULT_HYBRID_LOW_LOGPROB_THRESHOLD,
     DEFAULT_HYBRID_MIN_SEGMENT_SECONDS,
@@ -59,6 +62,8 @@ from audio_transcriber.correction.defaults import (
 from audio_transcriber.domain.enums import AsrBackend, Device, ExportFormat
 from audio_transcriber.llm.client import DEFAULT_CONTEXT_SIZE as DEFAULT_LLM_CONTEXT_SIZE
 from audio_transcriber.utils.config_env import parse_bool
+from audio_transcriber.utils.device import parse_device_value
+from audio_transcriber.utils.exceptions import ConfigurationError
 from audio_transcriber.utils.glossary_paths import normalize_glossary_paths_tuple
 
 
@@ -126,9 +131,18 @@ def env_backend(env: Mapping[str, str]) -> AsrBackend:
 def env_device(env: Mapping[str, str]) -> Device:
     raw = (env.get("DEVICE") or "").strip().casefold()
     try:
-        return Device(raw)
-    except ValueError:
+        return parse_device_value(raw)[0]
+    except ConfigurationError:
         return Device.AUTO
+
+
+def env_device_spec(env: Mapping[str, str]) -> tuple[Device, int | None]:
+    """Устройство и индекс CUDA из ``DEVICE`` (некорректное → ``auto``)."""
+    raw = (env.get("DEVICE") or "").strip().casefold()
+    try:
+        return parse_device_value(raw)
+    except ConfigurationError:
+        return Device.AUTO, None
 
 
 def _split_list(raw: str) -> list[str]:
@@ -221,7 +235,10 @@ def collect_env_kwargs(
     if has("LANGUAGE"):
         put("language", val("LANGUAGE"))
     if has("DEVICE"):
-        put("device", env_device(env))
+        device, device_index = env_device_spec(env)
+        put("device", device)
+        if device_index is not None:
+            put("cuda_device_index", device_index)
     formats = env_export_formats(env)
     if formats is not None:
         put("export_formats", formats)
@@ -420,6 +437,37 @@ def collect_env_kwargs(
         put("llm_prompt_extra", val("LLM_PROMPT_EXTRA"))
     if has("LLM_PROMPT_FILE"):
         put("llm_prompt_file", Path(val("LLM_PROMPT_FILE")))
+
+    # --- Внешние облачные API ASR/диаризации (#151) -------------------------
+    for env_key, field_name in (
+        ("OPENAI_API_KEY", "openai_api_key"),
+        ("OPENAI_API_BASE_URL", "openai_api_base_url"),
+        ("OPENAI_API_MODEL", "openai_api_model"),
+        ("DEEPGRAM_API_KEY", "deepgram_api_key"),
+        ("DEEPGRAM_API_BASE_URL", "deepgram_api_base_url"),
+        ("DEEPGRAM_API_MODEL", "deepgram_api_model"),
+        ("ASSEMBLYAI_API_KEY", "assemblyai_api_key"),
+        ("ASSEMBLYAI_API_BASE_URL", "assemblyai_api_base_url"),
+        ("SPEECHMATICS_API_KEY", "speechmatics_api_key"),
+        ("SPEECHMATICS_API_BASE_URL", "speechmatics_api_base_url"),
+    ):
+        if has(env_key):
+            put(field_name, val(env_key))
+    if has("EXTERNAL_API_TIMEOUT"):
+        put(
+            "external_api_timeout",
+            as_float(val("EXTERNAL_API_TIMEOUT"), DEFAULT_EXTERNAL_API_TIMEOUT),
+        )
+    if has("EXTERNAL_API_MAX_RETRIES"):
+        put(
+            "external_api_max_retries",
+            as_int(val("EXTERNAL_API_MAX_RETRIES"), DEFAULT_EXTERNAL_API_MAX_RETRIES),
+        )
+    if has("EXTERNAL_API_POLL_INTERVAL"):
+        put(
+            "external_api_poll_interval",
+            as_float(val("EXTERNAL_API_POLL_INTERVAL"), DEFAULT_EXTERNAL_API_POLL_INTERVAL),
+        )
 
     # --- Глоссарий ----------------------------------------------------------
     if has("GLOSSARY_PATH"):

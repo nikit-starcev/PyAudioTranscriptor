@@ -53,6 +53,7 @@ def _build_recognizer(options: dict[str, Any], emit: ProgressCallback | None) ->
     return WhisperSpeechRecognizer(
         str(options["model_name"]),
         Device(str(options.get("device", Device.AUTO.value))),
+        device_index=options.get("device_index"),
         initial_prompt=options.get("initial_prompt"),
         hotwords=options.get("hotwords"),
         on_progress=emit,
@@ -81,6 +82,7 @@ def _build_diarizer(options: dict[str, Any], emit: ProgressCallback | None) -> A
         kwargs["pipeline_name"] = str(pipeline_name)
     return PyannoteSpeakerDiarizer(
         Device(str(options.get("device", Device.AUTO.value))),
+        device_index=options.get("device_index"),
         **kwargs,
     )
 

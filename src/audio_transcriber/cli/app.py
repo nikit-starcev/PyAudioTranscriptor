@@ -64,7 +64,7 @@ from audio_transcriber.domain.enums import AsrBackend, Device, ExportFormat
 from audio_transcriber.llm.client import DEFAULT_CONTEXT_SIZE as DEFAULT_LLM_CONTEXT_SIZE
 from audio_transcriber.pipeline import run_pipeline
 from audio_transcriber.utils.config_env import load_config_env
-from audio_transcriber.utils.device import resolve_device
+from audio_transcriber.utils.device import parse_device_value, resolve_device
 from audio_transcriber.utils.exceptions import AudioTranscriberError
 from audio_transcriber.utils.glossary_paths import normalize_glossary_paths_tuple
 from audio_transcriber.utils.hotwords import build_hotwords
@@ -232,12 +232,15 @@ def transcribe(
         "-l",
         help="Код языка речи (ru, en, ...). По умолчанию — автоопределение.",
     ),
-    device: Device = typer.Option(
+    device: str = typer.Option(
         Device.AUTO.value,
         "--device",
         "-d",
         case_sensitive=False,
-        help="Устройство для вычислений: cuda, cpu или auto.",
+        help=(
+            "Устройство для вычислений: cuda, cpu или auto; для конкретной "
+            "видеокарты — cuda:N (например, cuda:1)."
+        ),
     ),
     export_format: list[ExportFormat] = typer.Option(
         [ExportFormat.TXT.value],
@@ -416,8 +419,9 @@ def transcribe(
         envvar="NEMO_SPEECH_DEVICE",
         case_sensitive=False,
         help=(
-            "Устройство nemo-speech: auto (по умолчанию), vulkan (GPU AMD/Intel) "
-            f"или cpu. Допустимо: {', '.join(VALID_NEMO_SPEECH_DEVICES)}."
+            "Устройство nemo-speech: auto (по умолчанию), vulkan (GPU AMD/Intel), "
+            f"cpu или конкретная карта vulkan:N/cuda:N. Допустимо: "
+            f"{', '.join(VALID_NEMO_SPEECH_DEVICES)}, vulkan:N, cuda:N."
         ),
     ),
     diarization_estimate: bool = typer.Option(
@@ -777,9 +781,10 @@ def transcribe(
         case_sensitive=False,
         help=(
             "Движок распознавания: faster-whisper (CUDA/CPU через PyTorch), "
-            "whisper-cpp (GPU через Vulkan — для AMD-карт без ROCm) или "
-            "gigaam (GigaAM v3 RU через onnx-asr, без torch; опциональная "
-            "зависимость onnx-asr[cpu,hub])."
+            "whisper-cpp (GPU через Vulkan — для AMD-карт без ROCm), "
+            "gigaam (GigaAM v3 RU через onnx-asr, без torch) или внешние "
+            "облачные API: openai-api, deepgram, assemblyai, speechmatics "
+            "(данные уходят на внешний сервер)."
         ),
     ),
     whisper_cpp_model: Path | None = typer.Option(
@@ -1077,6 +1082,84 @@ def transcribe(
             "(протокол можно собрать отдельно). По умолчанию включено."
         ),
     ),
+    openai_api_key: str | None = typer.Option(
+        None,
+        "--openai-api-key",
+        envvar="OPENAI_API_KEY",
+        help="API-ключ OpenAI Audio Transcriptions (бэкенд openai-api).",
+    ),
+    openai_api_base_url: str | None = typer.Option(
+        None,
+        "--openai-api-base-url",
+        envvar="OPENAI_API_BASE_URL",
+        help="Базовый URL OpenAI-совместимого API (по умолчанию https://api.openai.com/v1).",
+    ),
+    openai_api_model: str | None = typer.Option(
+        None,
+        "--openai-api-model",
+        envvar="OPENAI_API_MODEL",
+        help="Модель OpenAI Audio Transcriptions (whisper-1, gpt-4o-transcribe).",
+    ),
+    deepgram_api_key: str | None = typer.Option(
+        None,
+        "--deepgram-api-key",
+        envvar="DEEPGRAM_API_KEY",
+        help="API-ключ Deepgram (ASR/диаризация deepgram).",
+    ),
+    deepgram_api_base_url: str | None = typer.Option(
+        None,
+        "--deepgram-api-base-url",
+        envvar="DEEPGRAM_API_BASE_URL",
+        help="Базовый URL Deepgram API (по умолчанию https://api.deepgram.com/v1).",
+    ),
+    deepgram_api_model: str | None = typer.Option(
+        None,
+        "--deepgram-api-model",
+        envvar="DEEPGRAM_API_MODEL",
+        help="Модель Deepgram (по умолчанию nova-2).",
+    ),
+    assemblyai_api_key: str | None = typer.Option(
+        None,
+        "--assemblyai-api-key",
+        envvar="ASSEMBLYAI_API_KEY",
+        help="API-ключ AssemblyAI (ASR/диаризация assemblyai).",
+    ),
+    assemblyai_api_base_url: str | None = typer.Option(
+        None,
+        "--assemblyai-api-base-url",
+        envvar="ASSEMBLYAI_API_BASE_URL",
+        help="Базовый URL AssemblyAI (по умолчанию https://api.assemblyai.com/v2).",
+    ),
+    speechmatics_api_key: str | None = typer.Option(
+        None,
+        "--speechmatics-api-key",
+        envvar="SPEECHMATICS_API_KEY",
+        help="API-ключ Speechmatics (ASR/диаризация speechmatics).",
+    ),
+    speechmatics_api_base_url: str | None = typer.Option(
+        None,
+        "--speechmatics-api-base-url",
+        envvar="SPEECHMATICS_API_BASE_URL",
+        help="Базовый URL Speechmatics (по умолчанию https://asr.api.speechmatics.com/v2).",
+    ),
+    external_api_timeout: float | None = typer.Option(
+        None,
+        "--external-api-timeout",
+        envvar="EXTERNAL_API_TIMEOUT",
+        help="Таймаут запроса/ожидания внешнего API в секундах (по умолчанию 600).",
+    ),
+    external_api_max_retries: int | None = typer.Option(
+        None,
+        "--external-api-max-retries",
+        envvar="EXTERNAL_API_MAX_RETRIES",
+        help="Число повторов при временных сбоях внешнего API (по умолчанию 2).",
+    ),
+    external_api_poll_interval: float | None = typer.Option(
+        None,
+        "--external-api-poll-interval",
+        envvar="EXTERNAL_API_POLL_INTERVAL",
+        help="Интервал опроса асинхронных заданий внешнего API, сек (по умолчанию 1).",
+    ),
     verbose: bool = typer.Option(
         False,
         "--verbose",
@@ -1124,6 +1207,10 @@ def transcribe(
             output_dir=resolved_output_dir,
         )
         config_kwargs.update(_explicit_overrides(ctx, locals()))
+        if "device" in config_kwargs and isinstance(config_kwargs["device"], str):
+            device_value, device_index = parse_device_value(str(config_kwargs["device"]))
+            config_kwargs["device"] = device_value
+            config_kwargs["cuda_device_index"] = device_index
         config_kwargs["verbose"] = resolved_verbose
 
         # hotwords обрабатываются отдельно (обрезка по лимиту токенов): берём

@@ -15,7 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from audio_transcriber.config.defaults import (
+    DEFAULT_ASSEMBLYAI_API_BASE_URL,
     DEFAULT_DEEP_FILTER_BINARY,
+    DEFAULT_DEEPGRAM_API_BASE_URL,
+    DEFAULT_DEEPGRAM_API_MODEL,
     DEFAULT_DIARIZATION_ENGINE,
     DEFAULT_DIARIZATION_ESTIMATE_ENABLED,
     DEFAULT_DIARIZATION_ESTIMATE_MODEL,
@@ -34,6 +37,9 @@ from audio_transcriber.config.defaults import (
     DEFAULT_ENGINE_ISOLATION,
     DEFAULT_ENROLLMENT_MAX_SAMPLE_SECONDS,
     DEFAULT_ENROLLMENT_MIN_SAMPLE_SECONDS,
+    DEFAULT_EXTERNAL_API_MAX_RETRIES,
+    DEFAULT_EXTERNAL_API_POLL_INTERVAL,
+    DEFAULT_EXTERNAL_API_TIMEOUT,
     DEFAULT_GIGAAM_MODEL,
     DEFAULT_GLOSSARY_DB,
     DEFAULT_LLM_SEMANTIC_MIN_CONFIDENCE,
@@ -41,14 +47,19 @@ from audio_transcriber.config.defaults import (
     DEFAULT_NEMO_SPEECH_BINARY,
     DEFAULT_NEMO_SPEECH_DEVICE,
     DEFAULT_NEMO_SPEECH_MODEL,
+    DEFAULT_OPENAI_API_BASE_URL,
+    DEFAULT_OPENAI_API_MODEL,
     DEFAULT_REFERENCE_PREPARE,
     DEFAULT_REFERENCE_TARGET_DBFS,
     DEFAULT_SENTENCE_MERGE_MAX_GAP,
+    DEFAULT_SPEECHMATICS_API_BASE_URL,
 )
 from audio_transcriber.config.settings import AppConfig
 from audio_transcriber.diarization.reference import ReferencePrepareOptions
 from audio_transcriber.domain.enums import AsrBackend, Device, ExportFormat
 from audio_transcriber.utils.config_env import load_config_env, parse_bool
+from audio_transcriber.utils.device import parse_device_value
+from audio_transcriber.utils.exceptions import ConfigurationError
 from audio_transcriber.utils.glossary_paths import normalize_glossary_paths_tuple
 
 
@@ -157,11 +168,17 @@ def _env_backend(defaults: dict[str, str]) -> AsrBackend:
 
 
 def _env_device(defaults: dict[str, str]) -> Device:
+    return _env_device_spec(defaults)[0]
+
+
+def _env_device_spec(defaults: dict[str, str]) -> tuple[Device, int | None]:
     raw = defaults.get("DEVICE", "").strip().casefold()
+    if not raw:
+        return Device.AUTO, None
     try:
-        return Device(raw)
-    except ValueError:
-        return Device.AUTO
+        return parse_device_value(raw)
+    except ConfigurationError:
+        return Device.AUTO, None
 
 
 def reference_prepare_options() -> ReferencePrepareOptions:
@@ -220,6 +237,7 @@ def build_job_config(
     gigaam_path_raw = defaults.get("GIGAAM_MODEL_PATH", "").strip()
     llm_model_raw = defaults.get("LLM_MODEL", "").strip()
     glossary_path_raw = defaults.get("GLOSSARY_PATH", "").strip()
+    device, device_index = _env_device_spec(defaults)
     min_duration_off_raw = defaults.get("DIARIZATION_MIN_DURATION_OFF", "").strip()
     clustering_threshold_raw = defaults.get("DIARIZATION_CLUSTERING_THRESHOLD", "").strip()
     clustering_fb_raw = defaults.get("DIARIZATION_CLUSTERING_FB", "").strip()
@@ -230,7 +248,8 @@ def build_job_config(
         require_existing_input=require_input,
         model_name=defaults.get("MODEL", "").strip() or "large-v3-turbo",
         language=None,
-        device=_env_device(defaults),
+        device=device,
+        cuda_device_index=device_index,
         export_formats=_env_export_formats(defaults),
         num_speakers=None,
         diarization_enabled=_as_bool(defaults.get("DIARIZATION_ENABLED"), default=True),
@@ -389,4 +408,29 @@ def build_job_config(
         # настройкой веб-интерфейса (PROTOCOL_AUTO).
         protocol_auto=_as_bool(defaults.get("PROTOCOL_AUTO"), default=False),
         slides_enabled=_as_bool(defaults.get("SLIDES_ENABLED"), default=False),
+        openai_api_key=defaults.get("OPENAI_API_KEY", "").strip() or None,
+        openai_api_base_url=defaults.get("OPENAI_API_BASE_URL", "").strip()
+        or DEFAULT_OPENAI_API_BASE_URL,
+        openai_api_model=defaults.get("OPENAI_API_MODEL", "").strip()
+        or DEFAULT_OPENAI_API_MODEL,
+        deepgram_api_key=defaults.get("DEEPGRAM_API_KEY", "").strip() or None,
+        deepgram_api_base_url=defaults.get("DEEPGRAM_API_BASE_URL", "").strip()
+        or DEFAULT_DEEPGRAM_API_BASE_URL,
+        deepgram_api_model=defaults.get("DEEPGRAM_API_MODEL", "").strip()
+        or DEFAULT_DEEPGRAM_API_MODEL,
+        assemblyai_api_key=defaults.get("ASSEMBLYAI_API_KEY", "").strip() or None,
+        assemblyai_api_base_url=defaults.get("ASSEMBLYAI_API_BASE_URL", "").strip()
+        or DEFAULT_ASSEMBLYAI_API_BASE_URL,
+        speechmatics_api_key=defaults.get("SPEECHMATICS_API_KEY", "").strip() or None,
+        speechmatics_api_base_url=defaults.get("SPEECHMATICS_API_BASE_URL", "").strip()
+        or DEFAULT_SPEECHMATICS_API_BASE_URL,
+        external_api_timeout=_as_float(
+            defaults.get("EXTERNAL_API_TIMEOUT"), DEFAULT_EXTERNAL_API_TIMEOUT
+        ),
+        external_api_max_retries=_as_int(
+            defaults.get("EXTERNAL_API_MAX_RETRIES"), DEFAULT_EXTERNAL_API_MAX_RETRIES
+        ),
+        external_api_poll_interval=_as_float(
+            defaults.get("EXTERNAL_API_POLL_INTERVAL"), DEFAULT_EXTERNAL_API_POLL_INTERVAL
+        ),
     )

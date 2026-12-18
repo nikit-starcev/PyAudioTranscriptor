@@ -44,6 +44,7 @@ class SubprocessPyannoteDiarizer:
         self,
         device: Device,
         *,
+        device_index: int | None = None,
         pipeline_name: str = DEFAULT_PIPELINE,
         hf_token: str | None = None,
         local_model_path: Path | str | None = None,
@@ -54,6 +55,7 @@ class SubprocessPyannoteDiarizer:
         timeout: float | None = DEFAULT_ISOLATION_TIMEOUT_SECONDS,
     ) -> None:
         self._device = device
+        self._device_index = device_index
         self._pipeline_name = pipeline_name
         self._hf_token = (
             hf_token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
@@ -67,7 +69,7 @@ class SubprocessPyannoteDiarizer:
         self._overlaps: list[SpeakerOverlap] = []
 
     def _options(self) -> dict[str, object]:
-        return {
+        options: dict[str, object] = {
             "device": self._device.value,
             "pipeline_name": self._pipeline_name,
             "hf_token": self._hf_token,
@@ -78,6 +80,9 @@ class SubprocessPyannoteDiarizer:
             "clustering_threshold": self._clustering_threshold,
             "clustering_fb": self._clustering_fb,
         }
+        if self._device_index is not None:
+            options["device_index"] = self._device_index
+        return options
 
     def diarize(
         self,

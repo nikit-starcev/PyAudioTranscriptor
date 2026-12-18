@@ -6,6 +6,8 @@ import {
   DEVICES,
   DIARIZATION_ENGINES,
   ENGINE_ISOLATION_MODES,
+  EXTERNAL_ASR_BACKENDS,
+  EXTERNAL_DIARIZATION_ENGINES,
   errorMessage,
   EXPORT_FORMATS,
   formatBytes,
@@ -123,6 +125,9 @@ const ENGINE_HINTS: Record<string, string> = {
     'ONNX/CPU без PyTorch: silero VAD + эмбеддинги CAM++ + агломеративная кластеризация. ' +
     'Нужен только пакет sherpa-onnx. Перекрытия речи не детектируются; не выбирается ' +
     'режимом auto — включается явно.',
+  deepgram: 'Внешний API Deepgram: аудио уходит на сторонний сервер. Быстро, без нагрузки на GPU.',
+  assemblyai: 'Внешний API AssemblyAI: аудио уходит на сторонний сервер. Асинхронная обработка.',
+  speechmatics: 'Внешний API Speechmatics: аудио уходит на сторонний сервер. Асинхронная обработка.',
 }
 
 /** Допустимые linkage гибридной кластеризации (DIARIZATION_HYBRID_LINKAGE). */
@@ -194,6 +199,19 @@ function ToggleRow({
   )
 }
 
+type ProviderKeyField =
+  | 'openai_api_key'
+  | 'deepgram_api_key'
+  | 'assemblyai_api_key'
+  | 'speechmatics_api_key'
+
+const EMPTY_PROVIDER_KEYS: Record<ProviderKeyField, string> = {
+  openai_api_key: '',
+  deepgram_api_key: '',
+  assemblyai_api_key: '',
+  speechmatics_api_key: '',
+}
+
 function SettingsPanel({ onSaved }: Props) {
   const [settings, setSettings] = useState<WebSettings | null>(null)
   const [numericDraft, setNumericDraft] = useState<Record<NumericKey, string> | null>(null)
@@ -209,6 +227,11 @@ function SettingsPanel({ onSaved }: Props) {
   const [llmApiKeyTouched, setLlmApiKeyTouched] = useState(false)
   const [llmCheck, setLlmCheck] = useState<LlmCheckResult | null>(null)
   const [llmChecking, setLlmChecking] = useState(false)
+  const [providerKeys, setProviderKeys] =
+    useState<Record<ProviderKeyField, string>>(EMPTY_PROVIDER_KEYS)
+  const [providerKeysTouched, setProviderKeysTouched] = useState<
+    Partial<Record<ProviderKeyField, boolean>>
+  >({})
   const [nemoDetect, setNemoDetect] = useState<NemoSpeechDetectResponse | null>(null)
   const [nemoDetecting, setNemoDetecting] = useState(false)
   const [nemoModel, setNemoModel] = useState<NemoSpeechModelStatus | null>(null)
@@ -236,6 +259,8 @@ function SettingsPanel({ onSaved }: Props) {
       setLlmApiKey('')
       setLlmApiKeyTouched(false)
       setLlmCheck(null)
+      setProviderKeys(EMPTY_PROVIDER_KEYS)
+      setProviderKeysTouched({})
       setError(null)
     } catch (cause) {
       setError(errorMessage(cause))
@@ -296,12 +321,27 @@ function SettingsPanel({ onSaved }: Props) {
   const save = async () => {
     if (!settings) return
     // Внешний провайдер отправляет текст за пределы машины — не включаем молча.
+    const externalAsr = (EXTERNAL_ASR_BACKENDS as readonly string[]).includes(
+      settings.asr_backend,
+    )
+    const externalDiarization = (EXTERNAL_DIARIZATION_ENGINES as readonly string[]).includes(
+      settings.diarization_engine,
+    )
     if (
       settings.llm_enabled &&
       settings.llm_provider === 'openai' &&
       !window.confirm(
         'Внешний провайдер LLM: текст стенограммы будет отправлен на внешний сервер ' +
           'за пределы вашей машины. Проект заявлен как «100% локально». Продолжить?',
+      )
+    ) {
+      return
+    }
+    if (
+      (externalAsr || externalDiarization) &&
+      !window.confirm(
+        'Выбран внешний облачный API (ASR/диаризация): аудио и результаты будут отправлены ' +
+          'на сторонний сервер за пределы вашей машины. Продолжить?',
       )
     ) {
       return
@@ -394,8 +434,33 @@ function SettingsPanel({ onSaved }: Props) {
         gigaam_quantization: settings.gigaam_quantization,
         gigaam_vad: settings.gigaam_vad,
         engine_isolation: settings.engine_isolation,
+        openai_api_base_url: settings.openai_api_base_url,
+        openai_api_model: settings.openai_api_model,
+        deepgram_api_base_url: settings.deepgram_api_base_url,
+        deepgram_api_model: settings.deepgram_api_model,
+        assemblyai_api_base_url: settings.assemblyai_api_base_url,
+        speechmatics_api_base_url: settings.speechmatics_api_base_url,
+        external_api_timeout: parseNumber(
+          String(settings.external_api_timeout),
+          settings.external_api_timeout,
+        ),
+        external_api_max_retries: settings.external_api_max_retries,
+        external_api_poll_interval: parseNumber(
+          String(settings.external_api_poll_interval),
+          settings.external_api_poll_interval,
+        ),
         ...(hfTokenTouched ? { hf_token: hfToken } : {}),
         ...(llmApiKeyTouched ? { llm_api_key: llmApiKey } : {}),
+        ...(providerKeysTouched.openai_api_key ? { openai_api_key: providerKeys.openai_api_key } : {}),
+        ...(providerKeysTouched.deepgram_api_key
+          ? { deepgram_api_key: providerKeys.deepgram_api_key }
+          : {}),
+        ...(providerKeysTouched.assemblyai_api_key
+          ? { assemblyai_api_key: providerKeys.assemblyai_api_key }
+          : {}),
+        ...(providerKeysTouched.speechmatics_api_key
+          ? { speechmatics_api_key: providerKeys.speechmatics_api_key }
+          : {}),
       }
       const saved = await api<WebSettings>('/api/settings', {
         method: 'PUT',
@@ -410,6 +475,8 @@ function SettingsPanel({ onSaved }: Props) {
       setLlmApiKey('')
       setLlmApiKeyTouched(false)
       setLlmCheck(null)
+      setProviderKeys(EMPTY_PROVIDER_KEYS)
+      setProviderKeysTouched({})
       setStatus('Настройки сохранены')
       onSaved?.(saved)
       // Путь к бинарнику мог измениться — обновляем доступность nemo-speech.
@@ -448,6 +515,8 @@ function SettingsPanel({ onSaved }: Props) {
       setLlmApiKey('')
       setLlmApiKeyTouched(false)
       setLlmCheck(null)
+      setProviderKeys(EMPTY_PROVIDER_KEYS)
+      setProviderKeysTouched({})
       setStatus('Профиль применён')
       onSaved?.(saved)
       void refreshNemoModel()
@@ -469,6 +538,8 @@ function SettingsPanel({ onSaved }: Props) {
     setLlmApiKey('')
     setLlmApiKeyTouched(false)
     setLlmCheck(null)
+    setProviderKeys(EMPTY_PROVIDER_KEYS)
+    setProviderKeysTouched({})
     onSaved?.(saved)
     void refreshNemoModel()
   }
@@ -549,8 +620,31 @@ function SettingsPanel({ onSaved }: Props) {
     }
   }
 
+  const updateProviderKey = (field: ProviderKeyField, value: string) => {
+    setProviderKeys((current) => ({ ...current, [field]: value }))
+    setProviderKeysTouched((current) => ({ ...current, [field]: true }))
+  }
+
+  const providerSelected =
+    (EXTERNAL_ASR_BACKENDS as readonly string[]).includes(settings?.asr_backend ?? '') ||
+    (EXTERNAL_DIARIZATION_ENGINES as readonly string[]).includes(
+      settings?.diarization_engine ?? '',
+    )
+
   const nemoAvailable = nemoModel?.binary.available ?? false
   const nemoDownloadState = nemoDownload ?? nemoModel?.download ?? null
+  const nemoDeviceOptions = [
+    ...NEMO_SPEECH_DEVICES,
+    ...Array.from(
+      new Set(
+        (nemoDetect?.candidates ?? [])
+          .flatMap((candidate) => candidate.devices)
+          .map((line) => line.match(/^\s*\[(\d+)\]/)?.[1])
+          .filter((index): index is string => index != null)
+          .map((index) => `vulkan:${index}`),
+      ),
+    ),
+  ]
 
   if (loading || !settings) {
     return (
@@ -721,18 +815,23 @@ function SettingsPanel({ onSaved }: Props) {
                 ))}
               </Select>
             </Field>
-            <Field label="Устройство (DEVICE)" htmlFor="settings-device">
-              <Select
+            <Field
+              label="Устройство (DEVICE)"
+              htmlFor="settings-device"
+              hint="cuda:N — конкретная видеокарта для faster-whisper/pyannote (например, cuda:1)."
+            >
+              <Input
                 id="settings-device"
+                list="settings-device-options"
                 value={settings.device}
                 onChange={(event) => update({ device: event.target.value })}
-              >
+                placeholder="auto | cpu | cuda | cuda:0"
+              />
+              <datalist id="settings-device-options">
                 {DEVICES.map((device) => (
-                  <option key={device} value={device}>
-                    {device}
-                  </option>
+                  <option key={device} value={device} />
                 ))}
-              </Select>
+              </datalist>
             </Field>
           </div>
           <Field label="Модель whisper.cpp (ggml)" htmlFor="settings-whisper-model">
@@ -1002,6 +1101,187 @@ function SettingsPanel({ onSaved }: Props) {
 
       <Card>
         <CardHeader
+          title="Внешние API ASR/диаризации (облако)"
+          description="Опционально: OpenAI Audio Transcriptions, Deepgram, AssemblyAI, Speechmatics. Ключи хранятся в secrets.json (0600)."
+        />
+        <CardContent className="space-y-4">
+          {providerSelected && (
+            <Alert tone="warn" title="Внимание: приватность.">
+              Выбран внешний облачный API: аудиофайл и результаты обработки отправляются на
+              сторонний сервер и покидают вашу машину. Включайте это осознанно.
+            </Alert>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="OpenAI: модель" htmlFor="settings-openai-model">
+              <Input
+                id="settings-openai-model"
+                value={settings.openai_api_model}
+                onChange={(event) => update({ openai_api_model: event.target.value })}
+                placeholder="whisper-1"
+              />
+            </Field>
+            <Field label="OpenAI: базовый URL" htmlFor="settings-openai-url">
+              <Input
+                id="settings-openai-url"
+                value={settings.openai_api_base_url}
+                onChange={(event) => update({ openai_api_base_url: event.target.value })}
+                placeholder="https://api.openai.com/v1"
+              />
+            </Field>
+            <Field
+              label="OpenAI: API-ключ (OPENAI_API_KEY)"
+              htmlFor="settings-openai-key"
+              hint={
+                settings.openai_api_key_set
+                  ? `Ключ сохранён (${settings.openai_api_key_masked ?? '…'}).`
+                  : 'Не сохранён.'
+              }
+            >
+              <Input
+                id="settings-openai-key"
+                type="password"
+                autoComplete="off"
+                value={providerKeys.openai_api_key}
+                onChange={(event) => updateProviderKey('openai_api_key', event.target.value)}
+                placeholder={settings.openai_api_key_set ? 'сохранён' : 'sk-...'}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Deepgram: модель" htmlFor="settings-deepgram-model">
+              <Input
+                id="settings-deepgram-model"
+                value={settings.deepgram_api_model}
+                onChange={(event) => update({ deepgram_api_model: event.target.value })}
+                placeholder="nova-2"
+              />
+            </Field>
+            <Field label="Deepgram: базовый URL" htmlFor="settings-deepgram-url">
+              <Input
+                id="settings-deepgram-url"
+                value={settings.deepgram_api_base_url}
+                onChange={(event) => update({ deepgram_api_base_url: event.target.value })}
+                placeholder="https://api.deepgram.com/v1"
+              />
+            </Field>
+            <Field
+              label="Deepgram: API-ключ (DEEPGRAM_API_KEY)"
+              htmlFor="settings-deepgram-key"
+              hint={
+                settings.deepgram_api_key_set
+                  ? `Ключ сохранён (${settings.deepgram_api_key_masked ?? '…'}).`
+                  : 'Не сохранён.'
+              }
+            >
+              <Input
+                id="settings-deepgram-key"
+                type="password"
+                autoComplete="off"
+                value={providerKeys.deepgram_api_key}
+                onChange={(event) => updateProviderKey('deepgram_api_key', event.target.value)}
+                placeholder={settings.deepgram_api_key_set ? 'сохранён' : '…'}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="AssemblyAI: базовый URL" htmlFor="settings-assemblyai-url">
+              <Input
+                id="settings-assemblyai-url"
+                value={settings.assemblyai_api_base_url}
+                onChange={(event) => update({ assemblyai_api_base_url: event.target.value })}
+                placeholder="https://api.assemblyai.com/v2"
+              />
+            </Field>
+            <Field
+              label="AssemblyAI: API-ключ (ASSEMBLYAI_API_KEY)"
+              htmlFor="settings-assemblyai-key"
+              hint={
+                settings.assemblyai_api_key_set
+                  ? `Ключ сохранён (${settings.assemblyai_api_key_masked ?? '…'}).`
+                  : 'Не сохранён.'
+              }
+            >
+              <Input
+                id="settings-assemblyai-key"
+                type="password"
+                autoComplete="off"
+                value={providerKeys.assemblyai_api_key}
+                onChange={(event) => updateProviderKey('assemblyai_api_key', event.target.value)}
+                placeholder={settings.assemblyai_api_key_set ? 'сохранён' : '…'}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Speechmatics: базовый URL" htmlFor="settings-speechmatics-url">
+              <Input
+                id="settings-speechmatics-url"
+                value={settings.speechmatics_api_base_url}
+                onChange={(event) => update({ speechmatics_api_base_url: event.target.value })}
+                placeholder="https://asr.api.speechmatics.com/v2"
+              />
+            </Field>
+            <Field
+              label="Speechmatics: API-ключ (SPEECHMATICS_API_KEY)"
+              htmlFor="settings-speechmatics-key"
+              hint={
+                settings.speechmatics_api_key_set
+                  ? `Ключ сохранён (${settings.speechmatics_api_key_masked ?? '…'}).`
+                  : 'Не сохранён.'
+              }
+            >
+              <Input
+                id="settings-speechmatics-key"
+                type="password"
+                autoComplete="off"
+                value={providerKeys.speechmatics_api_key}
+                onChange={(event) =>
+                  updateProviderKey('speechmatics_api_key', event.target.value)
+                }
+                placeholder={settings.speechmatics_api_key_set ? 'сохранён' : '…'}
+              />
+            </Field>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Таймаут API, с" htmlFor="settings-ext-timeout">
+              <Input
+                id="settings-ext-timeout"
+                inputMode="decimal"
+                value={String(settings.external_api_timeout)}
+                onChange={(event) =>
+                  update({ external_api_timeout: parseNumber(event.target.value, 600) })
+                }
+              />
+            </Field>
+            <Field label="Повторов" htmlFor="settings-ext-retries">
+              <Input
+                id="settings-ext-retries"
+                inputMode="numeric"
+                value={String(settings.external_api_max_retries)}
+                onChange={(event) =>
+                  update({
+                    external_api_max_retries: Math.trunc(
+                      parseNumber(event.target.value, settings.external_api_max_retries),
+                    ),
+                  })
+                }
+              />
+            </Field>
+            <Field label="Интервал опроса, с" htmlFor="settings-ext-poll">
+              <Input
+                id="settings-ext-poll"
+                inputMode="decimal"
+                value={String(settings.external_api_poll_interval)}
+                onChange={(event) =>
+                  update({ external_api_poll_interval: parseNumber(event.target.value, 1) })
+                }
+              />
+            </Field>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader
           title="Диаризация"
           description="Кто и когда говорил. Можно выбрать движок вручную или довериться авто-выбору по числу говорящих."
         />
@@ -1235,7 +1515,9 @@ function SettingsPanel({ onSaved }: Props) {
                               <span className="block text-muted">lib: {candidate.lib_path}</span>
                             )}
                             {candidate.devices.length > 0 && (
-                              <span className="block text-muted">{candidate.devices[0]}</span>
+                              <span className="block whitespace-pre-line text-muted">
+                                {candidate.devices.join('\n')}
+                              </span>
                             )}
                             <span className="block text-muted">источник: {candidate.source}</span>
                           </span>
@@ -1288,18 +1570,23 @@ function SettingsPanel({ onSaved }: Props) {
                   placeholder="nvidia/diar_streaming_sortformer_4spk-v2"
                 />
               </Field>
-              <Field label="Устройство (NEMO_SPEECH_DEVICE)" htmlFor="settings-nemo-device">
-                <Select
+              <Field
+                label="Устройство (NEMO_SPEECH_DEVICE)"
+                htmlFor="settings-nemo-device"
+                hint="Конкретная карта — vulkan:N или cuda:N (например, vulkan:1); список GPU — по кнопке «Найти»."
+              >
+                <Input
                   id="settings-nemo-device"
+                  list="settings-nemo-device-options"
                   value={settings.nemo_speech_device}
                   onChange={(event) => update({ nemo_speech_device: event.target.value })}
-                >
-                  {NEMO_SPEECH_DEVICES.map((device) => (
-                    <option key={device} value={device}>
-                      {device}
-                    </option>
+                  placeholder="auto | vulkan | vulkan:1 | cpu"
+                />
+                <datalist id="settings-nemo-device-options">
+                  {nemoDeviceOptions.map((device) => (
+                    <option key={device} value={device} />
                   ))}
-                </Select>
+                </datalist>
               </Field>
             </div>
             <div className="space-y-2 rounded-md border border-border p-2">

@@ -48,6 +48,10 @@ class LlmError(AudioTranscriberError):
     """Ошибка на этапе LLM-постобработки (сервер, модель, запрос)."""
 
 
+class ExternalApiError(AudioTranscriberError):
+    """Ошибка обращения к внешнему облачному API (ASR/диаризация)."""
+
+
 class ProcessingCancelled(AudioTranscriberError):
     """Обработка прервана по запросу пользователя (не является сбоем).
 

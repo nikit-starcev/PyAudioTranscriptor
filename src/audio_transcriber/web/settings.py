@@ -19,7 +19,10 @@ from urllib.parse import urlparse
 
 from audio_transcriber.config import defaults as config_defaults
 from audio_transcriber.config.defaults import (
+    DEFAULT_ASSEMBLYAI_API_BASE_URL,
     DEFAULT_DEEP_FILTER_BINARY,
+    DEFAULT_DEEPGRAM_API_BASE_URL,
+    DEFAULT_DEEPGRAM_API_MODEL,
     DEFAULT_DIARIZATION_ENGINE,
     DEFAULT_DIARIZATION_ESTIMATE_ENABLED,
     DEFAULT_DIARIZATION_ESTIMATE_MODEL,
@@ -35,20 +38,29 @@ from audio_transcriber.config.defaults import (
     DEFAULT_DIARIZATION_SHERPA_LINKAGE,
     DEFAULT_DIARIZATION_SHERPA_THRESHOLD,
     DEFAULT_ENGINE_ISOLATION,
+    DEFAULT_EXTERNAL_API_MAX_RETRIES,
+    DEFAULT_EXTERNAL_API_POLL_INTERVAL,
+    DEFAULT_EXTERNAL_API_TIMEOUT,
     DEFAULT_LLM_SEMANTIC_MIN_CONFIDENCE,
     DEFAULT_NEMO_SPEECH_BINARY,
     DEFAULT_NEMO_SPEECH_DEVICE,
     DEFAULT_NEMO_SPEECH_MODEL,
+    DEFAULT_OPENAI_API_BASE_URL,
+    DEFAULT_OPENAI_API_MODEL,
     DEFAULT_SENTENCE_MERGE_MAX_GAP,
+    DEFAULT_SPEECHMATICS_API_BASE_URL,
     DEFAULT_VOICES_DIR,
     VALID_DIARIZATION_ENGINES,
     VALID_DIARIZATION_LINKAGES,
     VALID_ENGINE_ISOLATION,
     VALID_LLM_PROVIDERS,
     VALID_NEMO_SPEECH_DEVICES,
+    is_valid_nemo_speech_device,
 )
 from audio_transcriber.domain.enums import AsrBackend, Device, ExportFormat
 from audio_transcriber.utils.config_env import FALSE_VALUES, TRUE_VALUES
+from audio_transcriber.utils.device import parse_device_value
+from audio_transcriber.utils.exceptions import ConfigurationError
 from audio_transcriber.web.config import (
     _as_bool,
     _as_float,
@@ -211,6 +223,17 @@ class WebSettings:
     #: ``subprocess`` (модель в отдельном процессе, RSS возвращается ОС после
     #: стадии). Рекомендуется под малое количество RAM (issue #146).
     engine_isolation: str = DEFAULT_ENGINE_ISOLATION
+    #: Внешние облачные API ASR/диаризации (#151): базовые URL, модели и
+    #: таймауты. API-ключи — секреты (``secrets.json``), не в этом срезе.
+    openai_api_base_url: str = DEFAULT_OPENAI_API_BASE_URL
+    openai_api_model: str = DEFAULT_OPENAI_API_MODEL
+    deepgram_api_base_url: str = DEFAULT_DEEPGRAM_API_BASE_URL
+    deepgram_api_model: str = DEFAULT_DEEPGRAM_API_MODEL
+    assemblyai_api_base_url: str = DEFAULT_ASSEMBLYAI_API_BASE_URL
+    speechmatics_api_base_url: str = DEFAULT_SPEECHMATICS_API_BASE_URL
+    external_api_timeout: float = DEFAULT_EXTERNAL_API_TIMEOUT
+    external_api_max_retries: int = DEFAULT_EXTERNAL_API_MAX_RETRIES
+    external_api_poll_interval: float = DEFAULT_EXTERNAL_API_POLL_INTERVAL
 
     def as_dict(self) -> dict[str, object]:
         """Плоское представление для JSON-ответа API (без секретов)."""
@@ -280,6 +303,15 @@ class WebSettings:
             "GIGAAM_QUANTIZATION": self.gigaam_quantization,
             "GIGAAM_VAD": _format_bool(self.gigaam_vad),
             "ENGINE_ISOLATION": self.engine_isolation,
+            "OPENAI_API_BASE_URL": self.openai_api_base_url,
+            "OPENAI_API_MODEL": self.openai_api_model,
+            "DEEPGRAM_API_BASE_URL": self.deepgram_api_base_url,
+            "DEEPGRAM_API_MODEL": self.deepgram_api_model,
+            "ASSEMBLYAI_API_BASE_URL": self.assemblyai_api_base_url,
+            "SPEECHMATICS_API_BASE_URL": self.speechmatics_api_base_url,
+            "EXTERNAL_API_TIMEOUT": str(self.external_api_timeout),
+            "EXTERNAL_API_MAX_RETRIES": str(self.external_api_max_retries),
+            "EXTERNAL_API_POLL_INTERVAL": str(self.external_api_poll_interval),
         }
 
     def resolved_glossary_db(self) -> Path:
@@ -399,6 +431,27 @@ def default_settings(defaults: Mapping[str, str] | None = None) -> WebSettings:
         gigaam_vad=_as_bool(source.get("GIGAAM_VAD"), default=True),
         engine_isolation=source.get("ENGINE_ISOLATION", "").strip().casefold()
         or DEFAULT_ENGINE_ISOLATION,
+        openai_api_base_url=source.get("OPENAI_API_BASE_URL", "").strip()
+        or DEFAULT_OPENAI_API_BASE_URL,
+        openai_api_model=source.get("OPENAI_API_MODEL", "").strip()
+        or DEFAULT_OPENAI_API_MODEL,
+        deepgram_api_base_url=source.get("DEEPGRAM_API_BASE_URL", "").strip()
+        or DEFAULT_DEEPGRAM_API_BASE_URL,
+        deepgram_api_model=source.get("DEEPGRAM_API_MODEL", "").strip()
+        or DEFAULT_DEEPGRAM_API_MODEL,
+        assemblyai_api_base_url=source.get("ASSEMBLYAI_API_BASE_URL", "").strip()
+        or DEFAULT_ASSEMBLYAI_API_BASE_URL,
+        speechmatics_api_base_url=source.get("SPEECHMATICS_API_BASE_URL", "").strip()
+        or DEFAULT_SPEECHMATICS_API_BASE_URL,
+        external_api_timeout=_as_float(
+            source.get("EXTERNAL_API_TIMEOUT"), DEFAULT_EXTERNAL_API_TIMEOUT
+        ),
+        external_api_max_retries=_as_int(
+            source.get("EXTERNAL_API_MAX_RETRIES"), DEFAULT_EXTERNAL_API_MAX_RETRIES
+        ),
+        external_api_poll_interval=_as_float(
+            source.get("EXTERNAL_API_POLL_INTERVAL"), DEFAULT_EXTERNAL_API_POLL_INTERVAL
+        ),
     )
 
 
@@ -541,6 +594,31 @@ def settings_from_mapping(
         engine_isolation=pick_nonempty(
             "engine_isolation", current.engine_isolation
         ).casefold(),
+        openai_api_base_url=pick_nonempty(
+            "openai_api_base_url", current.openai_api_base_url
+        ),
+        openai_api_model=pick_nonempty("openai_api_model", current.openai_api_model),
+        deepgram_api_base_url=pick_nonempty(
+            "deepgram_api_base_url", current.deepgram_api_base_url
+        ),
+        deepgram_api_model=pick_nonempty(
+            "deepgram_api_model", current.deepgram_api_model
+        ),
+        assemblyai_api_base_url=pick_nonempty(
+            "assemblyai_api_base_url", current.assemblyai_api_base_url
+        ),
+        speechmatics_api_base_url=pick_nonempty(
+            "speechmatics_api_base_url", current.speechmatics_api_base_url
+        ),
+        external_api_timeout=pick_float(
+            "external_api_timeout", current.external_api_timeout
+        ),
+        external_api_max_retries=pick_int(
+            "external_api_max_retries", current.external_api_max_retries
+        ),
+        external_api_poll_interval=pick_float(
+            "external_api_poll_interval", current.external_api_poll_interval
+        ),
     )
 
 
@@ -634,10 +712,14 @@ def validate_settings(settings: WebSettings) -> None:
             f"Неизвестный бэкенд распознавания: {settings.asr_backend!r} "
             f"(допустимо: {', '.join(VALID_ASR_BACKENDS)})"
         )
-    if settings.device not in VALID_DEVICES:
+    settings.device = settings.device.strip().casefold()
+    try:
+        parse_device_value(settings.device)
+    except ConfigurationError as exc:
         raise SettingsError(
-            f"Неизвестное устройство: {settings.device!r} (допустимо: {', '.join(VALID_DEVICES)})"
-        )
+            f"Неизвестное устройство: {settings.device!r} "
+            f"(допустимо: {', '.join(VALID_DEVICES)}, cuda:N)"
+        ) from exc
 
     settings.engine_isolation = (
         settings.engine_isolation.strip().casefold() or DEFAULT_ENGINE_ISOLATION
@@ -664,10 +746,11 @@ def validate_settings(settings: WebSettings) -> None:
             f"(допустимо: {', '.join(VALID_DIARIZATION_ENGINES)})"
         )
     settings.nemo_speech_device = settings.nemo_speech_device.strip().casefold()
-    if settings.nemo_speech_device not in VALID_NEMO_SPEECH_DEVICES:
+    if not is_valid_nemo_speech_device(settings.nemo_speech_device):
         raise SettingsError(
             f"Неизвестное устройство NeMo-Speech.cpp: {settings.nemo_speech_device!r} "
-            f"(допустимо: {', '.join(VALID_NEMO_SPEECH_DEVICES)})"
+            f"(допустимо: {', '.join(VALID_NEMO_SPEECH_DEVICES)} или "
+            "vulkan:N / cuda:N с индексом GPU)"
         )
     settings.nemo_speech_binary = settings.nemo_speech_binary.strip() or DEFAULT_NEMO_SPEECH_BINARY
     settings.nemo_speech_model = settings.nemo_speech_model.strip() or DEFAULT_NEMO_SPEECH_MODEL
@@ -750,6 +833,26 @@ def validate_settings(settings: WebSettings) -> None:
     if settings.llm_base_url:
         validate_llm_base_url(settings.llm_base_url)
 
+    for label, value in (
+        ("OPENAI_API_BASE_URL", settings.openai_api_base_url),
+        ("DEEPGRAM_API_BASE_URL", settings.deepgram_api_base_url),
+        ("ASSEMBLYAI_API_BASE_URL", settings.assemblyai_api_base_url),
+        ("SPEECHMATICS_API_BASE_URL", settings.speechmatics_api_base_url),
+    ):
+        if not value.strip():
+            raise SettingsError(f"{label} не может быть пустым")
+        _validate_provider_base_url(label, value)
+    if not settings.openai_api_model.strip():
+        raise SettingsError("OPENAI_API_MODEL не может быть пустым")
+    if not settings.deepgram_api_model.strip():
+        raise SettingsError("DEEPGRAM_API_MODEL не может быть пустым")
+    if settings.external_api_timeout <= 0.0:
+        raise SettingsError("EXTERNAL_API_TIMEOUT должно быть положительным числом")
+    if settings.external_api_max_retries < 0:
+        raise SettingsError("EXTERNAL_API_MAX_RETRIES должно быть целым числом >= 0")
+    if settings.external_api_poll_interval <= 0.0:
+        raise SettingsError("EXTERNAL_API_POLL_INTERVAL должно быть положительным числом")
+
     paths = (
         ("glossary_db", settings.glossary_db),
         ("voices_dir", settings.voices_dir),
@@ -768,22 +871,20 @@ def validate_settings(settings: WebSettings) -> None:
         _validate_path(label, value)
 
 
-def validate_llm_base_url(value: str) -> None:
-    """Проверяет base_url внешней LLM (SSRF, #87).
+def _validate_provider_base_url(label: str, value: str) -> None:
+    """Проверяет base_url внешнего API/LLM (SSRF, #87/#151).
 
     Разрешён только абсолютный http(s)-URL с хостом. Дополнительно
     отклоняются link-local адреса (``169.254.0.0/16``, ``fe80::/10``), которые
-    в локальном приложении не бывают легитимным LLM-сервером, но часто служат
-    целью SSRF (метаданные облака). Loopback/приватные адреса разрешены —
-    Ollama/llama.cpp/LM Studio обычно живут там.
-
-    :raises SettingsError: если значение не является допустимым URL.
+    в локальном приложении не бывают легитимным внешним сервером, но часто
+    служат целью SSRF (метаданные облака). Loopback/приватные адреса
+    разрешены — Ollama/llama.cpp/LM Studio обычно живут там.
     """
     if not value:
         return
     if not _is_http_url(value):
         raise SettingsError(
-            f"Некорректный LLM_BASE_URL: {value!r} "
+            f"Некорректный {label}: {value!r} "
             "(ожидается http(s)://host[:port][/path])"
         )
     host = urlparse(value).hostname or ""
@@ -793,9 +894,14 @@ def validate_llm_base_url(value: str) -> None:
         return
     if address.is_link_local:
         raise SettingsError(
-            f"Недопустимый адрес LLM_BASE_URL: {host!r} "
+            f"Недопустимый адрес {label}: {host!r} "
             "(link-local/метаданные облака запрещены)"
         )
+
+
+def validate_llm_base_url(value: str) -> None:
+    """Проверяет base_url внешней LLM (SSRF, #87)."""
+    _validate_provider_base_url("LLM_BASE_URL", value)
 
 
 def _is_http_url(value: str) -> bool:

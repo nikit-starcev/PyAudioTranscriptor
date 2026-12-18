@@ -26,6 +26,15 @@ LLM_API_KEY_FIELD = "llm_api_key"
 #: Имя поля с ключом OpenAI-совместимого API в файле секретов.
 API_KEY_FIELD = "api_key"
 
+#: Поля секретов внешних облачных API ASR/диаризации (#151):
+#: имя поля в secrets.json -> переменная окружения/config.env.
+PROVIDER_KEY_FIELDS: dict[str, str] = {
+    "openai_api_key": "OPENAI_API_KEY",
+    "deepgram_api_key": "DEEPGRAM_API_KEY",
+    "assemblyai_api_key": "ASSEMBLYAI_API_KEY",
+    "speechmatics_api_key": "SPEECHMATICS_API_KEY",
+}
+
 #: Права файла секретов: чтение/запись только владельцу.
 SECRETS_FILE_MODE = 0o600
 
@@ -133,6 +142,17 @@ class SecretsStore:
         """Сохраняет ключ OpenAI-совместимого API (пустая строка/``None`` — удаляет)."""
         self._set_secret(API_KEY_FIELD, api_key)
 
+    def get_provider_api_key(self, field: str) -> str | None:
+        """Сохранённый ключ внешнего API ASR/диаризации (``openai_api_key``/...)."""
+        raw = self.load().get(field)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+        return None
+
+    def set_provider_api_key(self, field: str, value: str | None) -> None:
+        """Сохраняет/удаляет ключ внешнего API ASR/диаризации (права ``0600``)."""
+        self._set_secret(field, value)
+
     def _set_secret(self, field: str, value: str | None) -> None:
         payload = self.load()
         clean = value.strip() if isinstance(value, str) else ""
@@ -183,6 +203,21 @@ def effective_llm_api_key(
         return api_key
     source = defaults or {}
     raw = source.get("LLM_API_KEY") or ""
+    return raw.strip() or None
+
+
+def effective_provider_api_key(
+    store: SecretsStore, env_name: str, defaults: Mapping[str, str] | None = None
+) -> str | None:
+    """Ключ внешнего API ASR/диаризации: секрет веб-UI, иначе ``config.env``."""
+    field = next(
+        (field for field, name in PROVIDER_KEY_FIELDS.items() if name == env_name), env_name
+    )
+    stored = store.get_provider_api_key(field)
+    if stored:
+        return stored
+    source = defaults or {}
+    raw = source.get(env_name) or ""
     return raw.strip() or None
 
 

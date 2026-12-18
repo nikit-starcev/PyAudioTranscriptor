@@ -67,7 +67,7 @@ def _device_setting(env: Mapping[str, str]) -> Device:
     """Запрошенное устройство ``DEVICE`` (неизвестное → ``auto``)."""
     raw = str(env.get("DEVICE", "")).strip().casefold()
     try:
-        return Device(raw)
+        return Device(raw.split(":", 1)[0])
     except ValueError:
         return Device.AUTO
 
@@ -198,6 +198,20 @@ def describe_asr_device(env: Mapping[str, str]) -> AsrDeviceInfo:
         return _gigaam_info(env)
     if backend == AsrBackend.FASTER_WHISPER.value:
         return _faster_whisper_info(env)
+    if backend in {
+        AsrBackend.OPENAI_API.value,
+        AsrBackend.DEEPGRAM.value,
+        AsrBackend.ASSEMBLYAI.value,
+        AsrBackend.SPEECHMATICS.value,
+    }:
+        return AsrDeviceInfo(
+            backend=backend,
+            device="cloud",
+            label=f"{backend} · внешний API",
+            accelerator="cloud",
+            note="данные уходят на внешний сервер",
+            details=[f"внешний облачный API: {backend}"],
+        )
     return AsrDeviceInfo(
         backend=backend,
         device="unknown",

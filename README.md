@@ -1075,6 +1075,44 @@ uv run audio-transcriber transcribe call.mp3 \
 При нехватке видеопамяти клиент деградирует сам: частичная выгрузка слоёв на
 GPU, затем чистый CPU.
 
+### Внешние API ASR и диаризации (опционально, #151)
+
+По умолчанию всё считается локально. При явном выборе внешнего облачного API
+аудиофайл (и для диаризации — результаты) отправляется на сторонний сервер:
+локальность обработки не гарантируется. В веб-интерфейсе при сохранении таких
+настроек показывается предупреждение и запрашивается подтверждение.
+
+**Распознавание (`ASR_BACKEND`):**
+
+- `openai-api` — OpenAI Audio Transcriptions (Whisper API `whisper-1`,
+  `gpt-4o-transcribe`) и OpenAI-совместимые эндпоинты; файлы больше 25 МБ
+  автоматически режутся на WAV-куски 16 кГц моно, таймкоды сшиваются;
+- `deepgram` — Deepgram Listen API (`nova-2` по умолчанию);
+- `assemblyai` — AssemblyAI (загрузка → транскрипт → опрос);
+- `speechmatics` — Speechmatics Batch API v2 (jobs → poll → json-v2).
+
+**Диаризация (`DIARIZATION_ENGINE`):** `deepgram`, `assemblyai`, `speechmatics`.
+Нумерация говорящих нормализуется в `SPEAKER_NN`; точное число говорящих
+передаётся там, где провайдер это поддерживает (`num_speakers` AssemblyAI);
+сегменты наложения речи внешними API не определяются.
+
+**Конфигурация** (`config.env`/CLI/веб-«Настройки»):
+
+| Переменная | Назначение |
+|---|---|
+| `OPENAI_API_KEY`, `OPENAI_API_BASE_URL`, `OPENAI_API_MODEL` | ключ, базовый URL (по умолчанию `https://api.openai.com/v1`), модель (`whisper-1`) |
+| `DEEPGRAM_API_KEY`, `DEEPGRAM_API_BASE_URL`, `DEEPGRAM_API_MODEL` | ключ, URL (`https://api.deepgram.com/v1`), модель (`nova-2`) |
+| `ASSEMBLYAI_API_KEY`, `ASSEMBLYAI_API_BASE_URL` | ключ, URL (`https://api.assemblyai.com/v2`) |
+| `SPEECHMATICS_API_KEY`, `SPEECHMATICS_API_BASE_URL` | ключ, URL (`https://asr.api.speechmatics.com/v2`) |
+| `EXTERNAL_API_TIMEOUT`, `EXTERNAL_API_MAX_RETRIES`, `EXTERNAL_API_POLL_INTERVAL` | таймаут (600 с), повторы при 5xx/429/сети (2), интервал опроса задач (1 с) |
+
+Ключи в веб-интерфейсе хранятся в `web-data/secrets.json` (права `0600`) и
+никогда не возвращаются API/не логируются. Без ключа выбранный внешний
+бэкенд/движок завершается ошибкой конфигурации ещё до запуска. Учитывайте
+лимиты и стоимость провайдера; для длинных записей предпочтительны Deepgram/
+AssemblyAI/Speechmatics (OpenAI ограничен 25 МБ на запрос — чанкинг выполняется
+автоматически, но каждый кусок тарифицируется).
+
 ### Шумоподавление (денойз)
 
 Перед распознаванием и диаризацией запись можно очистить от фонового шума
@@ -1384,7 +1422,7 @@ export DIARIZATION_ENGINE=nemo-speech
 export NEMO_SPEECH_BINARY=/opt/nemo-speech/bin/nemo-speech
 export NEMO_SPEECH_LIB_PATH=/opt/nemo-speech/lib
 export NEMO_SPEECH_MODEL=nvidia/diar_streaming_sortformer_4spk-v2
-export NEMO_SPEECH_DEVICE=vulkan
+export NEMO_SPEECH_DEVICE=vulkan       # или vulkan:1 / cuda:1 — конкретная карта
 # или через CLI:
 # --diarization-engine nemo-speech --nemo-speech-binary ... --nemo-speech-device vulkan
 ```
@@ -1460,6 +1498,9 @@ AMD-карт без ROCm, а также любых GPU с драйвером Vul
 выполняется на CPU или CUDA (pyannote) либо на Vulkan/CPU (nemo-speech),
 LLM — на Vulkan/CPU через `llama.cpp`.
 
+- **`--device cuda:N` / `DEVICE=cuda:N`** — выбрать конкретную видеокарту для
+  faster-whisper/pyannote. Для nemo-speech индекс задаётся отдельно:
+  `NEMO_SPEECH_DEVICE=vulkan:N` (список устройств — `nemo-speech doctor`).
 - **`--asr-backend faster-whisper`** (по умолчанию): PyTorch ускоряет
   вычисления через CUDA, при её отсутствии автоматически используется CPU.
   Устройство задаётся флагом `--device auto|cuda|cpu`.
@@ -1643,7 +1684,7 @@ Hugging Face не считаются критичными. Код возврат
 | `HYBRID_FALLBACK_BACKEND` | Резервный движок гибридного ASR: `faster-whisper` или `whisper-cpp` |
 | `HYBRID_*` | Пороги гибридного ASR (логвероятность, отсутствие речи, тишина RMS, минимальная длина сегмента, контекст) |
 | `LANGUAGE` | Код языка речи (`ru`, `en`, ...); пусто — автоопределение |
-| `DEVICE` | `cuda`, `cpu` или `auto` (для faster-whisper и диаризации) |
+| `DEVICE` | `cuda`, `cpu`, `auto` или `cuda:N` (конкретная карта для faster-whisper/pyannote) |
 | `FORMATS` (`EXPORT_FORMATS`) | Форматы экспорта через запятую: `txt,docx,json,srt,vtt,md,pdf` (веб-интерфейс использует `EXPORT_FORMATS`) |
 | `NUM_SPEAKERS`, `MIN_SPEAKERS`, `MAX_SPEAKERS` | Число говорящих (точно) и диапазон (`MIN <= MAX`); при `NUM_SPEAKERS` диапазон игнорируется |
 | `SPEAKER_NAMES` | Имена говорящих в формате `ИНДЕКС=Имя` (через запятую) |
@@ -1653,7 +1694,7 @@ Hugging Face не считаются критичными. Код возврат
 | `DIARIZATION_CLUSTERING_FB` | Регуляризация кластеризации pyannote (пусто — значение модели) |
 | `SPEAKER_REFERENCES` | Образцы голоса `Имя=путь.wav` через запятую (можно несколько на имя) |
 | `ENROLLMENT_MIN_SIMILARITY` | Порог косинусного сходства для имён по голосу (`[-1; 1]`, по умолчанию `0.6`) |
-| `DIARIZATION_ENGINE` | Движок диаризации: `auto` (по умолчанию), `pyannote`, `nemo-speech` или `hybrid` |
+| `DIARIZATION_ENGINE` | Движок диаризации: `auto` (по умолчанию), `pyannote`, `nemo-speech`, `hybrid`, `sherpa` или внешние `deepgram`/`assemblyai`/`speechmatics` |
 | `DIARIZATION_HYBRID_ENABLED` | Гибрид (оконный EEND + склейка по эмбеддингам) для >4 говорящих (`true`/`false`, по умолчанию `true`) |
 | `DIARIZATION_HYBRID_WINDOW_SECONDS` | Длительность окна гибрида (сек, по умолчанию `90`) |
 | `DIARIZATION_HYBRID_OVERLAP_SECONDS` | Перекрытие соседних окон гибрида (сек, по умолчанию `2`) |
@@ -1671,7 +1712,7 @@ Hugging Face не считаются критичными. Код возврат
 | `NEMO_SPEECH_BINARY` | Путь/имя бинарника `nemo-speech` (по умолчанию `nemo-speech`) |
 | `NEMO_SPEECH_LIB_PATH` | Каталог `lib/` бандла nemo-speech (не подмешивается при наличии libstdc++/libgcc_s) |
 | `NEMO_SPEECH_MODEL` | Модель nemo-speech: имя, HF-репозиторий или путь к `.gguf` |
-| `NEMO_SPEECH_DEVICE` | Устройство nemo-speech: `auto` / `vulkan` / `cpu` |
+| `NEMO_SPEECH_DEVICE` | Устройство nemo-speech: `auto` / `vulkan` / `cpu` / `vulkan:N` / `cuda:N` (индекс GPU) |
 | `VOICES_DIR` | Каталог-библиотека образцов голоса (`<Имя>.wav`); пусто — `./voices` при наличии |
 | `EXPORT_SPEAKER_SAMPLES` | Сохранять по образцу голоса на говорящего рядом с результатами (`true`/`false`) |
 | `REFERENCE_PREPARE` | Готовить эталоны голоса: VAD-обрезка тишины + RMS-нормализация (`true`/`false`, по умолчанию `true`, #29) |

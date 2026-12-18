@@ -514,6 +514,25 @@ export type WebSettings = {
   gigaam_vad: boolean
   /** Режим изоляции тяжёлых движков (#143): off | subprocess. */
   engine_isolation: string
+  /** Внешние облачные API ASR/диаризации (#151): URL, модели, таймауты. */
+  openai_api_base_url: string
+  openai_api_model: string
+  deepgram_api_base_url: string
+  deepgram_api_model: string
+  assemblyai_api_base_url: string
+  speechmatics_api_base_url: string
+  external_api_timeout: number
+  external_api_max_retries: number
+  external_api_poll_interval: number
+  /** Секреты ключей внешних API: наружу — только флаг и маска. */
+  openai_api_key_set: boolean
+  openai_api_key_masked: string | null
+  deepgram_api_key_set: boolean
+  deepgram_api_key_masked: string | null
+  assemblyai_api_key_set: boolean
+  assemblyai_api_key_masked: string | null
+  speechmatics_api_key_set: boolean
+  speechmatics_api_key_masked: string | null
   /** Готовые профили настроек под железо (#144): id, метка и подсказка. */
   hardware_presets: HardwarePreset[]
   input_dir: string
@@ -527,11 +546,30 @@ export type WebSettings = {
   llm_api_key_masked: string | null
 }
 
-export const ASR_BACKENDS = ['faster-whisper', 'whisper-cpp', 'gigaam'] as const
+export const ASR_BACKENDS = [
+  'faster-whisper',
+  'whisper-cpp',
+  'gigaam',
+  'openai-api',
+  'deepgram',
+  'assemblyai',
+  'speechmatics',
+] as const
+export const EXTERNAL_ASR_BACKENDS = ['openai-api', 'deepgram', 'assemblyai', 'speechmatics'] as const
 export const DEVICES = ['auto', 'cpu', 'cuda'] as const
 export const LLM_PROVIDERS = ['llama', 'openai'] as const
-export const DIARIZATION_ENGINES = ['auto', 'pyannote', 'nemo-speech', 'hybrid', 'sherpa'] as const
-export const NEMO_SPEECH_DEVICES = ['auto', 'vulkan', 'cpu'] as const
+export const DIARIZATION_ENGINES = [
+  'auto',
+  'pyannote',
+  'nemo-speech',
+  'hybrid',
+  'sherpa',
+  'deepgram',
+  'assemblyai',
+  'speechmatics',
+] as const
+export const EXTERNAL_DIARIZATION_ENGINES = ['deepgram', 'assemblyai', 'speechmatics'] as const
+export const NEMO_SPEECH_DEVICES = ['auto', 'vulkan', 'cuda', 'cpu'] as const
 
 /** Найденный автодетектом бинарник nemo-speech (путь + каталог lib/ + проба). */
 export type NemoSpeechCandidate = {

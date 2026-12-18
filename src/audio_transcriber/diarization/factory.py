@@ -35,12 +35,15 @@ import numpy as np
 from audio_transcriber.config.defaults import DEFAULT_DIARIZATION_ENGINE
 from audio_transcriber.config.settings import AppConfig
 from audio_transcriber.diarization import embeddings as embedding_utils
+from audio_transcriber.diarization.assemblyai_api import AssemblyAIApiDiarizer
 from audio_transcriber.diarization.base import SpeakerDiarizer
+from audio_transcriber.diarization.deepgram_api import DeepgramApiDiarizer
 from audio_transcriber.diarization.hybrid_engine import HybridSpeakerDiarizer
 from audio_transcriber.diarization.nemo_speech_engine import NemoSpeechSpeakerDiarizer
 from audio_transcriber.diarization.pyannote_engine import PyannoteSpeakerDiarizer
 from audio_transcriber.diarization.sherpa_engine import SherpaSpeakerDiarizer
 from audio_transcriber.diarization.speaker_count import estimate_speaker_count
+from audio_transcriber.diarization.speechmatics_api import SpeechmaticsApiDiarizer
 from audio_transcriber.domain.enums import Device
 from audio_transcriber.isolation import SubprocessPyannoteDiarizer
 from audio_transcriber.progress import ProgressCallback, ProgressEvent
@@ -52,6 +55,10 @@ PYANNOTE_ENGINE = "pyannote"
 NEMO_SPEECH_ENGINE = "nemo-speech"
 HYBRID_ENGINE = "hybrid"
 SHERPA_ENGINE = "sherpa"
+DEEPGRAM_ENGINE = "deepgram"
+ASSEMBLYAI_ENGINE = "assemblyai"
+SPEECHMATICS_ENGINE = "speechmatics"
+EXTERNAL_ENGINES = (DEEPGRAM_ENGINE, ASSEMBLYAI_ENGINE, SPEECHMATICS_ENGINE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +144,13 @@ def decide_diarization(
 ) -> DiarizationDecision:
     """Выбирает движок диаризации по настройкам и (для ``auto``) числу говорящих."""
     engine = (config.diarization_engine or DEFAULT_DIARIZATION_ENGINE).strip().casefold()
-    if engine in (PYANNOTE_ENGINE, NEMO_SPEECH_ENGINE, HYBRID_ENGINE, SHERPA_ENGINE):
+    if engine in (
+        PYANNOTE_ENGINE,
+        NEMO_SPEECH_ENGINE,
+        HYBRID_ENGINE,
+        SHERPA_ENGINE,
+        *EXTERNAL_ENGINES,
+    ):
         return DiarizationDecision(
             engine=engine,
             speaker_count=config.num_speakers,
@@ -262,6 +275,45 @@ def create_diarizer(
             )
         )
 
+    if decision.engine in EXTERNAL_ENGINES:
+        logger.warning(
+            "Диаризация через внешний API (%s): аудио отправляется на внешний сервер",
+            decision.engine,
+        )
+        if decision.engine == DEEPGRAM_ENGINE:
+            return DeepgramApiDiarizer(
+                config.deepgram_api_key,
+                model=config.deepgram_api_model,
+                base_url=config.deepgram_api_base_url,
+                language=config.language,
+                timeout=config.external_api_timeout,
+                max_retries=config.external_api_max_retries,
+                retry_backoff=config.external_api_retry_backoff,
+                poll_interval=config.external_api_poll_interval,
+                on_progress=on_progress,
+            )
+        if decision.engine == ASSEMBLYAI_ENGINE:
+            return AssemblyAIApiDiarizer(
+                config.assemblyai_api_key,
+                base_url=config.assemblyai_api_base_url,
+                language=config.language,
+                timeout=config.external_api_timeout,
+                max_retries=config.external_api_max_retries,
+                retry_backoff=config.external_api_retry_backoff,
+                poll_interval=config.external_api_poll_interval,
+                on_progress=on_progress,
+            )
+        return SpeechmaticsApiDiarizer(
+            config.speechmatics_api_key,
+            base_url=config.speechmatics_api_base_url,
+            language=config.language,
+            timeout=config.external_api_timeout,
+            max_retries=config.external_api_max_retries,
+            retry_backoff=config.external_api_retry_backoff,
+            poll_interval=config.external_api_poll_interval,
+            on_progress=on_progress,
+        )
+
     if decision.engine == NEMO_SPEECH_ENGINE:
         logger.info(
             "nemo-speech: модель %s, устройство %s",
@@ -323,6 +375,7 @@ def create_diarizer(
         )
         return SubprocessPyannoteDiarizer(
             device,
+            device_index=config.cuda_device_index,
             hf_token=config.hf_token,
             local_model_path=config.pyannote_local_model,
             on_progress=on_progress,
@@ -332,6 +385,7 @@ def create_diarizer(
         )
     return PyannoteSpeakerDiarizer(
         device,
+        device_index=config.cuda_device_index,
         hf_token=config.hf_token,
         local_model_path=config.pyannote_local_model,
         on_progress=on_progress,
